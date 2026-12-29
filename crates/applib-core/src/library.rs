@@ -34,6 +34,9 @@ pub struct Problem {
     pub what: String,
 }
 
+/// A version kept: its folder and its record.
+pub type Version = (PathBuf, Media);
+
 /// How a download got into the library.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Put {
@@ -241,7 +244,7 @@ impl Library {
     }
 
     /// The versions kept of an application, each with its folder, newest first.
-    pub fn media(&self, app: &App) -> Result<(Vec<(PathBuf, Media)>, Vec<Problem>)> {
+    pub fn media(&self, app: &App) -> Result<(Vec<Version>, Vec<Problem>)> {
         let dir = self.root.join(&app.vendor).join(&app.name);
         let mut found = Vec::new();
         let mut problems = Vec::new();

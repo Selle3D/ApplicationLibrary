@@ -1,0 +1,203 @@
+use super::*;
+use applib_sources::{Error as SourceError, FetchedFile};
+use applib_types::{Arch, Kind, Role, Scope};
+use std::sync::Mutex;
+
+type Answer = applib_sources::Result<Vec<String>>;
+
+/// A source whose applications and versions the test decides.
+#[derive(Clone)]
+struct Fake {
+    kind: SourceKind,
+    versions: std::sync::Arc<Mutex<Vec<(&'static str, Vec<&'static str>)>>>,
+    /// The kind of installer there is.
+    offers: std::sync::Arc<Mutex<Kind>>,
+    asked: std::sync::Arc<Mutex<Vec<String>>>,
+}
+
+impl Fake {
+    fn new(kind: SourceKind, versions: &[(&'static str, &[&'static str])]) -> Fake {
+        let versions = versions.iter().map(|(i, v)| (*i, v.to_vec())).collect();
+        Fake {
+            kind,
+            versions: std::sync::Arc::new(Mutex::new(versions)),
+            offers: std::sync::Arc::new(Mutex::new(Kind::Msi)),
+            asked: std::sync::Arc::default(),
+        }
+    }
+    fn set(&self, id: &'static str, v: &[&'static str]) {
+        let mut all = self.versions.lock().unwrap();
+        all.retain(|(i, _)| *i != id);
+        all.push((id, v.to_vec()));
+    }
+}
+
+impl Source for Fake {
+    fn kind(&self) -> SourceKind {
+        self.kind
+    }
+    fn at_once(&self) -> usize {
+        1
+    }
+    fn search(&self, _: &str) -> applib_sources::Result<Vec<Hit>> {
+        Ok(vec![])
+    }
+    fn versions(&self, id: &str) -> Answer {
+        self.asked.lock().unwrap().push(id.into());
+        let all = self.versions.lock().unwrap();
+        let (_, v) = all
+            .iter()
+            .find(|(i, _)| *i == id)
+            .ok_or_else(|| SourceError::NotFound(id.into()))?;
+        match v.first() {
+            Some(&"LIMIT") => Err(SourceError::RateLimited),
+            Some(&"BROKEN") => Err(SourceError::Other("broken".into())),
+            _ => Ok(v.iter().map(|s| s.to_string()).collect()),
+        }
+    }
+    fn offers(&self, _: &str, _: &str, v: &Variant) -> applib_sources::Result<bool> {
+        Ok(v.kind == Some(*self.offers.lock().unwrap()))
+    }
+    fn download(&self, o: &Order<'_>) -> applib_sources::Result<Fetched> {
+        let version = match &o.wish.version {
+            Some(v) => v.clone(),
+            None => self.versions(o.id)?[0].clone(),
+        };
+        std::fs::write(o.dir.join("a.msi"), &version).unwrap();
+        Ok(Fetched {
+            name: format!("App {}", o.id),
+            publisher: "Vendor".into(),
+            version,
+            variant: o.pinned.cloned().unwrap_or(Variant {
+                source: self.kind,
+                arch: Some(Arch::X64),
+                kind: Some(Kind::Msi),
+                scope: Some(Scope::Machine),
+                locale: None,
+            }),
+            files: vec![FetchedFile {
+                path: "a.msi".into(),
+                role: Role::Installer,
+                url: None,
+            }],
+            needs_internet: vec![],
+            notes: vec![],
+        })
+    }
+}
+
+fn program(sources: Vec<Fake>) -> (tempfile::TempDir, Program) {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = Library::init(&tmp.path().join("Library")).unwrap();
+    let sources = sources
+        .into_iter()
+        .map(|s| Box::new(s) as Box<dyn Source>)
+        .collect();
+    let p = Program::with(library, sources, tmp.path().join("Staging"));
+    (tmp, p)
+}
+
+const QUIET: Say<'static> = &|_| {};
+
+fn wish(version: &str) -> Wish {
+    Wish {
+        version: Some(version.into()),
+        ..Wish::default()
+    }
+}
+
+#[test]
+fn a_newer_version_is_found_downloaded_and_the_old_one_kept() {
+    let s = Fake::new(SourceKind::Winget, &[("a.a", &["2", "1"])]);
+    let (_t, p) = program(vec![s]);
+    p.add(SourceKind::Winget, "a.a", &wish("1"), QUIET).unwrap();
+    assert_eq!(
+        p.view().unwrap().apps[0].variants[0].status,
+        Status::Unknown
+    );
+    p.scan(QUIET).unwrap();
+    let updates = p.updates().unwrap();
+    assert_eq!(updates.len(), 1);
+    let (app, variant, latest) = &updates[0];
+    let kept = p.download(app, variant, Some(latest), QUIET).unwrap();
+    assert!(!kept.already);
+    // Without another scan.
+    assert!(p.updates().unwrap().is_empty());
+    let v = &p.view().unwrap().apps[0].variants[0];
+    assert_eq!(v.status, Status::UpToDate);
+    let held: Vec<_> = v.held.iter().map(|h| h.media.version.as_str()).collect();
+    assert_eq!(held, ["2", "1"]);
+    assert!(p.download(app, variant, None, QUIET).unwrap().already);
+    assert_eq!(p.verify(QUIET).unwrap(), (2, vec![]));
+}
+
+#[test]
+fn one_that_fails_does_not_stop_the_others() {
+    let s = Fake::new(
+        SourceKind::Winget,
+        &[("a.a", &["1"]), ("b.b", &["1"]), ("c.c", &["1"])],
+    );
+    let (_t, p) = program(vec![s.clone()]);
+    for id in ["a.a", "b.b", "c.c"] {
+        p.add(SourceKind::Winget, id, &Wish::default(), QUIET)
+            .unwrap();
+    }
+    s.set("a.a", &["BROKEN"]);
+    s.versions.lock().unwrap().retain(|(i, _)| *i != "b.b");
+    s.set("c.c", &["2", "1"]);
+    p.scan(QUIET).unwrap();
+    let of = |n: usize| p.view().unwrap().apps[n].variants[0].clone();
+    assert_eq!(of(0).status, Status::Failed);
+    assert_eq!(of(0).reason.as_deref(), Some("broken"));
+    assert_eq!(of(1).status, Status::NotFound);
+    assert_eq!(of(2).status, Status::Update);
+}
+
+#[test]
+fn an_update_without_the_kept_variant_is_told_not_offered() {
+    let s = Fake::new(SourceKind::Winget, &[("a.a", &["1"])]);
+    let (_t, p) = program(vec![s.clone()]);
+    p.add(SourceKind::Winget, "a.a", &Wish::default(), QUIET)
+        .unwrap();
+    s.set("a.a", &["2", "1"]);
+    *s.offers.lock().unwrap() = Kind::Exe;
+    p.scan(QUIET).unwrap();
+    assert!(p.updates().unwrap().is_empty());
+    let v = p.view().unwrap().apps[0].variants[0].clone();
+    assert_eq!(v.status, Status::Failed);
+    assert_eq!(
+        v.reason.as_deref(),
+        Some("2 is out, but not as x64 msi machine")
+    );
+}
+
+#[test]
+fn a_limited_feed_is_not_asked_again_and_the_other_source_goes_on() {
+    let w = Fake::new(SourceKind::Winget, &[("w.w", &["1"])]);
+    let c = Fake::new(SourceKind::Choco, &[("a", &["1"]), ("b", &["1"])]);
+    let (_t, p) = program(vec![w, c.clone()]);
+    p.add(SourceKind::Winget, "w.w", &Wish::default(), QUIET)
+        .unwrap();
+    for id in ["a", "b"] {
+        p.add(SourceKind::Choco, id, &Wish::default(), QUIET)
+            .unwrap();
+        c.set(id, &["LIMIT"]);
+    }
+    c.asked.lock().unwrap().clear();
+    let scan = p.scan(QUIET).unwrap();
+    assert_eq!(c.asked.lock().unwrap().len(), 1);
+    let failed = scan.results.iter().filter(|f| f.status == Status::Failed);
+    assert_eq!(failed.count(), 2);
+    let ok = scan.results.iter().find(|f| f.id == "w.w").unwrap();
+    assert_eq!(ok.status, Status::UpToDate);
+}
+
+#[test]
+fn nothing_is_added_when_the_download_fails() {
+    let (_t, p) = program(vec![Fake::new(SourceKind::Winget, &[])]);
+    assert!(
+        p.add(SourceKind::Winget, "a.a", &Wish::default(), QUIET)
+            .is_err()
+    );
+    assert!(p.view().unwrap().apps.is_empty());
+}

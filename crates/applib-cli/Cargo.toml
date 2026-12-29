@@ -19,4 +19,5 @@ applib-app.workspace = true
 applib-core.workspace = true
 applib-types.workspace = true
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
