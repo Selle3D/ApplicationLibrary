@@ -110,9 +110,9 @@ impl Ctx {
         );
     }
 
-    /// Tells what was kept, and leaves it standing when it needs internet to install.
-    pub fn kept(self, text: String, needs_internet: bool) {
-        if needs_internet {
+    /// Tells what was done, and leaves it standing when something is left to handle.
+    pub fn kept(self, text: String, stay: bool) {
+        if stay {
             self.notice.set(Some(Notice { text, bad: false }));
         } else {
             self.say(text);

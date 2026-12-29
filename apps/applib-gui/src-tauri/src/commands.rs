@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use applib_app::{Program, adtwrap, settings};
 use applib_core::Library;
 use applib_types::relpath::relative_path_problem;
-use applib_types::{Hit, Info, LibraryView, Settings, SourceKind, Step, Theme, Variant, Wish};
+use applib_types::{
+    Hit, Info, LibraryView, Packaged, Settings, SourceKind, Step, Theme, Variant, Wish,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
@@ -288,9 +290,9 @@ pub async fn open_folder(folder: String) -> R<()> {
     .await
 }
 
-/// What adtwrap answered.
+/// What adtwrap answered, and what became of the dependencies.
 #[tauri::command]
-pub async fn create_package(source: SourceKind, id: String, folder: String) -> R<String> {
+pub async fn create_package(source: SourceKind, id: String, folder: String) -> R<Packaged> {
     blocking(move || {
         let p = program()?;
         let path = folder_in(&p.library, &folder)?;

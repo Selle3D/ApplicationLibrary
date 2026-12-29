@@ -1,7 +1,7 @@
 //! The library: a table of its applications, and a page for each with its versions and what
 //! is known of them.
 
-use applib_types::{AppView, Held, Info, Media, Role, SourceKind, Status, VariantView};
+use applib_types::{AppView, Held, Info, Media, Packaged, Role, SourceKind, Status, VariantView};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -518,14 +518,14 @@ fn Package(source: SourceKind, id: String, folder: String, has: bool) -> impl In
                 let (id, folder) = (id.clone(), folder.clone());
                 busy.set(true);
                 spawn_local(async move {
-                    let r: Result<String, String> = api::call(
+                    let r: Result<Packaged, String> = api::call(
                         "create_package",
                         json!({ "source": source, "id": id, "folder": folder }),
                     ).await;
                     busy.set(false);
                     match r {
                         // The rest tells where each value came from; adtwrap shows that itself.
-                        Ok(t) => c.say(format!("adtwrap: {}", t.lines().next().unwrap_or("done"))),
+                        Ok(p) => c.kept(format!("adtwrap: {}", p.summary()), !p.left.is_empty()),
                         Err(e) => c.fail(e),
                     }
                 });

@@ -296,7 +296,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .into_iter()
                 .find(|(_, m)| version.as_ref().is_none_or(|v| *v == m.version))
                 .ok_or_else(|| Error::Other(format!("that version of {id} is not here")))?;
-            println!("{}", adtwrap::create_package(&set, &folder, &media)?);
+            let made = adtwrap::create_package(&set, &folder, &media)?;
+            println!("{}", made.said);
+            for l in made.dependencies() {
+                println!("{l}");
+            }
         }
     }
     Ok(ExitCode::SUCCESS)

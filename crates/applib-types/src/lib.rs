@@ -229,6 +229,38 @@ impl Media {
     }
 }
 
+/// A package adtwrap made of a version.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Packaged {
+    /// What adtwrap answered: where the package is, and then where each value came from.
+    pub said: String,
+    /// What the application needs first and the package now installs.
+    pub added: Vec<String>,
+    /// What it needs that the package does not install, or not without more work.
+    pub left: Vec<String>,
+}
+
+impl Packaged {
+    /// Where the package is and what became of the dependencies, a line for each.
+    pub fn summary(&self) -> String {
+        let mut lines = vec![self.said.lines().next().unwrap_or("done").to_string()];
+        lines.extend(self.dependencies());
+        lines.join("\n")
+    }
+
+    pub fn dependencies(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if !self.added.is_empty() {
+            lines.push(format!("Installs first: {}", self.added.join(", ")));
+        }
+        if !self.left.is_empty() {
+            lines.push("Left for you to handle in adtwrap:".into());
+            lines.extend(self.left.iter().map(|l| format!("- {l}")));
+        }
+        lines
+    }
+}
+
 /// An application a search found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hit {

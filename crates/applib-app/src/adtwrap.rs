@@ -2,16 +2,18 @@
 //! PSAppDeployToolkit packages. It is off unless the user turns it on, and nothing else here
 //! depends on it.
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use applib_types::{Adtwrap, Arch, Media};
+use applib_types::{Adtwrap, Arch, FileEntry, Media, Packaged, Role, SourceKind};
 
 use crate::{Error, Result};
 
-/// Has adtwrap make a package of a version in `folder`, in the company chosen in adtwrap;
-/// what it answered.
-pub fn create_package(set: &Adtwrap, folder: &Path, media: &Media) -> Result<String> {
+/// Has adtwrap make a package of a version in `folder`, in the company chosen in adtwrap,
+/// that installs what the application needs first. The package stands also when some of
+/// that could not be added.
+pub fn create_package(set: &Adtwrap, folder: &Path, media: &Media) -> Result<Packaged> {
     let exe = ready(set)?;
     let installer = media.installer().ok_or_else(|| {
         Error::Other(format!(
@@ -19,12 +21,133 @@ pub fn create_package(set: &Adtwrap, folder: &Path, media: &Media) -> Result<Str
             media.name, media.version
         ))
     })?;
+    let from = inside(folder, installer).display().to_string();
+    let said = run(exe, args(media, &from))?;
+    let (needed, mut left) = dependencies(media);
+    let mut added = Vec::new();
+    let project = project(&said);
+    for f in needed {
+        let name = shown(f);
+        let Some(project) = &project else {
+            left.push(format!(
+                "{name} was not added: adtwrap did not say where the package is"
+            ));
+            continue;
+        };
+        let file = inside(folder, f);
+        let words: [&OsStr; 4] = [
+            "prerequisite".as_ref(),
+            "add".as_ref(),
+            file.as_os_str(),
+            project.as_os_str(),
+        ];
+        match run(exe, words) {
+            Ok(answer) => {
+                let (what, todo) = added_as(&answer);
+                let what = what.unwrap_or(name);
+                left.extend(todo.into_iter().map(|t| format!("{what}: {t}")));
+                added.push(what);
+            }
+            Err(why) => left.push(format!("{name} was not added: {why}")),
+        }
+    }
+    Ok(Packaged { said, added, left })
+}
+
+fn inside(folder: &Path, f: &FileEntry) -> PathBuf {
+    f.path
+        .split('/')
+        .fold(folder.to_path_buf(), |p, s| p.join(s))
+}
+
+/// The folder a dependency lies in, which is its id, and its file.
+fn parts(f: &FileEntry) -> (&str, &str) {
+    let (folder, file) = f.path.rsplit_once('/').unwrap_or(("", &f.path));
+    (folder.rsplit('/').next().unwrap_or_default(), file)
+}
+
+fn shown(f: &FileEntry) -> String {
+    let (id, file) = parts(f);
+    if id.is_empty() {
+        file.to_string()
+    } else {
+        format!("{id} ({file})")
+    }
+}
+
+/// The installers a package can run first, and what else the application needs.
+fn dependencies(m: &Media) -> (Vec<&FileEntry>, Vec<String>) {
+    let mut left = m.needs_internet.clone();
+    // Chocolatey's notes are about its packages, which adtwrap does not use.
+    if m.source == SourceKind::Winget {
+        left.extend(m.notes.iter().cloned());
+    }
+    let ends = |f: &FileEntry, with: &[&str]| {
+        let name = f.path.to_ascii_lowercase();
+        with.iter().any(|w| name.ends_with(w))
+    };
+    let runs = |f: &FileEntry| ends(f, &[".exe", ".msi"]);
+    let all = || m.files.iter().filter(|f| f.role == Role::Dependency);
+    for f in all().filter(|f| !runs(f) && !ends(f, &["/manifest.yaml"])) {
+        let (id, _) = parts(f);
+        if ends(f, &[".nupkg"]) {
+            // An extension only helps Chocolatey's own scripts, and a package that came
+            // with an installer or a reason for having none is told by that.
+            let told = id.to_ascii_lowercase().ends_with(".extension")
+                || m.files
+                    .iter()
+                    .any(|o| parts(o).0 == id && (runs(o) || o.role == Role::Installer))
+                || m.needs_internet
+                    .iter()
+                    .any(|n| n.starts_with(&format!("{id}: ")));
+            if !told {
+                left.push(format!(
+                    "{id} was not added: it is a Chocolatey package without an installer file of its own"
+                ));
+            }
+        } else {
+            left.push(format!(
+                "{} was not added: adtwrap takes only an EXE or an MSI",
+                shown(f)
+            ));
+        }
+    }
+    (all().filter(|f| runs(f)).collect(), left)
+}
+
+/// Where adtwrap says it created the package.
+fn project(said: &str) -> Option<PathBuf> {
+    said.lines()
+        .find_map(|l| l.trim().strip_prefix("created "))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+}
+
+/// What adtwrap calls the prerequisite it added, and what it leaves to the packager: every
+/// line that does not tell what it did.
+fn added_as(answer: &str) -> (Option<String>, Vec<String>) {
+    let mut name = None;
+    let mut todo = Vec::new();
+    for l in answer.lines() {
+        let l = l.trim().trim_start_matches("- ");
+        if let Some(rest) = l.strip_prefix("added the prerequisite ") {
+            name = Some(
+                rest.split(", installed ")
+                    .next()
+                    .unwrap_or(rest)
+                    .to_string(),
+            );
+        } else if !(l.is_empty() || l.starts_with("copied ") || l.starts_with("rule: ")) {
+            todo.push(l.to_string());
+        }
+    }
+    (name, todo)
+}
+
+/// What adtwrap answered.
+fn run(exe: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<String> {
     let mut cmd = Command::new(exe);
-    cmd.args(args(
-        media,
-        &folder.join(&installer.path).display().to_string(),
-    ))
-    .stdin(std::process::Stdio::null());
+    cmd.args(args).stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -82,6 +205,86 @@ fn args(m: &Media, installer: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file(path: &str, role: Role) -> FileEntry {
+        FileEntry {
+            path: path.into(),
+            role,
+            size: 1,
+            sha256: String::new(),
+            url: None,
+        }
+    }
+
+    fn media(source: SourceKind, files: Vec<FileEntry>) -> Media {
+        Media {
+            source,
+            id: "a".into(),
+            version: "1".into(),
+            variant: applib_types::Variant::choco(),
+            name: "A".into(),
+            publisher: "P".into(),
+            files,
+            needs_internet: vec![],
+            notes: vec![],
+            downloaded_by: String::new(),
+            downloaded_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_added_is_told() {
+        let mut m = media(
+            SourceKind::Winget,
+            vec![
+                file("a.msi", Role::Installer),
+                file("Dependencies/VC.x64/VC_redist.x64.EXE", Role::Dependency),
+                file("Dependencies/VC.x64/manifest.yaml", Role::Dependency),
+                file("Dependencies/Xaml/x.zip", Role::Dependency),
+            ],
+        );
+        m.notes.push("Needs the Windows features NetFx3".into());
+        let (add, left) = dependencies(&m);
+        assert_eq!(add.len(), 1);
+        assert_eq!(shown(add[0]), "VC.x64 (VC_redist.x64.EXE)");
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left[0].contains("NetFx3") && left[1].contains("Xaml (x.zip)"));
+    }
+
+    #[test]
+    fn a_chocolatey_dependency_is_told_once_and_its_helpers_never() {
+        let mut m = media(
+            SourceKind::Choco,
+            vec![
+                file("Dependencies/a.install/a.install.1.nupkg", Role::Dependency),
+                file("Dependencies/a.install/a.msi", Role::Installer),
+                file(
+                    "Dependencies/x.extension/x.extension.1.nupkg",
+                    Role::Dependency,
+                ),
+                file("Dependencies/vc/vc.1.nupkg", Role::Dependency),
+                file("Dependencies/vc/vc.exe", Role::Dependency),
+                file("Dependencies/kb/kb.1.nupkg", Role::Dependency),
+                file("Dependencies/net/net.1.nupkg", Role::Dependency),
+            ],
+        );
+        m.needs_internet.push("net: no checksum".into());
+        m.notes.push("Needs Chocolatey 0.10".into());
+        let (add, left) = dependencies(&m);
+        assert_eq!(add.len(), 1);
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left[0].starts_with("net:") && left[1].starts_with("kb was not added"));
+    }
+
+    #[test]
+    fn adtwraps_answer_gives_the_name_and_what_is_left() {
+        let (name, todo) = added_as(
+            "  - copied vc.exe into Files\\Prereqs\n  - added the prerequisite VC, installed on x64 Windows where its rules do not find it\n  - rule: File x\n  - add the arguments that install it",
+        );
+        assert_eq!(name.as_deref(), Some("VC"));
+        assert_eq!(todo, ["add the arguments that install it"]);
+        assert_eq!(project("nothing"), None);
+    }
 
     #[test]
     fn it_is_off_until_it_is_turned_on() {

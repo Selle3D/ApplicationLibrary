@@ -83,6 +83,11 @@ program. It is off by default and nothing else depends on it. When it is on, a v
 button *Create adtwrap package*, and `applib adtwrap <id>` does the same. The package goes to the
 company that is active in adtwrap.
 
+What the application needs first, such as a Visual C++ runtime, is added to the package with
+`adtwrap prerequisite add`, which installs it only where it is missing. adtwrap takes an EXE or an
+MSI. Anything else the application needs is listed after the package is made, with the reason, as
+is what adtwrap leaves to you, such as the silent arguments of an installer it does not know.
+
 ## Building
 
 Needs Rust, `cargo install tauri-cli trunk` and WebView2.
