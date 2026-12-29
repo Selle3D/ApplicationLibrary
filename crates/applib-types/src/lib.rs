@@ -212,6 +212,21 @@ impl Media {
     pub fn size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
+
+    /// That it was kept, and whether something it needs was not.
+    pub fn kept(&self, already: bool) -> String {
+        let was = if already { "was already" } else { "is" };
+        let missing = match (self.needs_internet.is_empty(), self.installer()) {
+            (true, _) => "",
+            (_, None) => ", but not its installer: it needs internet to install",
+            (_, Some(_)) => ", but not all it needs: it needs internet to install",
+        };
+        let label = self.variant.label();
+        format!(
+            "{} {} ({label}) {was} in the library{missing}",
+            self.name, self.version
+        )
+    }
 }
 
 /// An application a search found.

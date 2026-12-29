@@ -148,21 +148,29 @@ pub fn Updates() -> impl IntoView {
         let list = chosen.get_untracked();
         working.set(true);
         spawn_local(async move {
-            let (mut done, mut failed) = (0, 0);
+            let (mut done, mut failed, mut online) = (0, 0, 0);
             for i in list {
                 let latest = i.latest.unwrap_or_default();
                 if c.download(i.source, &i.id, &i.variant, &latest).await {
                     done += 1;
+                    let m = c.media(i.source, &i.id, &i.variant, &latest);
+                    online += usize::from(m.is_some_and(|m| !m.needs_internet.is_empty()));
                 } else {
                     failed += 1;
                 }
             }
             working.set(false);
+            let needs = match online {
+                0 => String::new(),
+                1 => " 1 of them needs internet to install.".into(),
+                n => format!(" {n} of them need internet to install."),
+            };
             if failed == 0 {
-                c.say(format!("Downloaded {done}. They are in the library."));
+                let text = format!("Downloaded {done}. They are in the library.{needs}");
+                c.kept(text, online > 0);
             } else {
                 c.fail(format!(
-                    "Downloaded {done}, and {failed} failed. The list says why."
+                    "Downloaded {done}, and {failed} failed. The list says why.{needs}"
                 ));
             }
         });

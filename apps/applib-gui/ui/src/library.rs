@@ -59,6 +59,8 @@ struct Line {
     versions: usize,
     size: u64,
     status: Status,
+    /// The newest version of a variant cannot be installed from what is here alone.
+    needs_internet: bool,
     downloaded: String,
 }
 
@@ -78,6 +80,11 @@ impl Line {
             versions: held().count(),
             size: held().map(|h| h.media.size()).sum(),
             status: overall(&a.variants),
+            needs_internet: a
+                .variants
+                .iter()
+                .filter_map(|v| v.held.first())
+                .any(|h| !h.media.needs_internet.is_empty()),
             downloaded: last.map_or(String::new(), |h| when(&h.media.downloaded_at)),
             id: a.app.id,
             name: a.app.name,
@@ -189,7 +196,11 @@ fn List() -> impl IntoView {
                                         <td class="number">{l.newest.clone()}</td>
                                         <td class="number">{l.versions}</td>
                                         <td class="number">{size(l.size)}</td>
-                                        <td class="status"><span class:bad=bad class:hush=!bad && l.status != Status::Update>{l.status.label()}</span></td>
+                                        <td class="status"><span class:bad=bad class:hush=!bad && l.status != Status::Update>{l.status.label()}</span>
+                                            {l.needs_internet.then(|| view! {
+                                                <small class="online" title="Its installer, or something it needs, is not in the library">"Needs internet"</small>
+                                            })}
+                                        </td>
                                         <td class="number">{l.downloaded.clone()}</td>
                                         <td>{l.source.label()}</td>
                                     </tr>
@@ -337,13 +348,7 @@ fn Versions(
                     <td><button class="main" disabled=move || c.running(&k2) on:click=move |_| {
                         let (id, variant, version) = (id.clone(), variant.clone(), version.clone());
                         spawn_local(async move {
-                            if c.download(source, &id, &variant, &version).await {
-                                c.say(format!("{id} {version} is in the library"));
-                            } else if let Some(e) =
-                                c.failed.with_untracked(|f| f.get(&job(source, &id, &variant, &version)).cloned())
-                            {
-                                c.fail(e);
-                            }
+                            c.get(source, &id, &variant, &version).await;
                         });
                     }>"Download"</button></td>
                 </tr>
@@ -560,14 +565,7 @@ fn Other(source: SourceKind, id: String, v: VariantView) -> impl IntoView {
     let get = StoredValue::new(move || {
         let (id, variant, version) = (id.clone(), variant.clone(), pick.get_untracked());
         spawn_local(async move {
-            if c.download(source, &id, &variant, &version).await {
-                c.say(format!("{id} {version} is in the library"));
-            } else if let Some(e) = c
-                .failed
-                .with_untracked(|f| f.get(&job(source, &id, &variant, &version)).cloned())
-            {
-                c.fail(e);
-            }
+            c.get(source, &id, &variant, &version).await;
         });
     });
     view! {

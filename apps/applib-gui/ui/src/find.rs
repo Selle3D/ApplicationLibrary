@@ -341,16 +341,16 @@ fn Choose(hit: Hit) -> impl IntoView {
         let (key, id) = (key.clone(), id.clone());
         c.fetching(&key, &name);
         spawn_local(async move {
-            let r: Result<String, String> = api::call(
+            let r: Result<(String, bool), String> = api::call(
                 "add",
                 json!({ "job": key, "source": source, "id": id, "wish": wish }),
             )
             .await;
             c.end(&key);
             match r {
-                Ok(t) => {
+                Ok((text, needs)) => {
                     more.try_set(false);
-                    c.say(t);
+                    c.kept(text, needs);
                     c.reload().await;
                 }
                 Err(e) => c.fail(e),

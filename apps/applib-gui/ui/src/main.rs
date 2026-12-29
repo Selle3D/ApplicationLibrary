@@ -11,7 +11,7 @@ mod updates;
 use std::collections::HashMap;
 
 pub use applib_types::size;
-use applib_types::{LibraryView, SourceKind, Status, Step, Variant};
+use applib_types::{LibraryView, Media, SourceKind, Status, Step, Variant};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -102,6 +102,44 @@ impl Ctx {
             },
             std::time::Duration::from_secs(7),
         );
+    }
+
+    /// Tells what was kept, and leaves it standing when it needs internet to install.
+    pub fn kept(self, text: String, needs_internet: bool) {
+        if needs_internet {
+            self.notice.set(Some(Notice { text, bad: false }));
+        } else {
+            self.say(text);
+        }
+    }
+
+    /// The record of a version in the library.
+    pub fn media(
+        self,
+        source: SourceKind,
+        id: &str,
+        variant: &Variant,
+        version: &str,
+    ) -> Option<Media> {
+        let library = self.library()?;
+        let app = library.apps.into_iter().find(|a| a.app.is(source, id))?;
+        let v = app.variants.into_iter().find(|v| v.variant == *variant)?;
+        let mut held = v.held.into_iter().map(|h| h.media);
+        held.find(|m| m.version == version)
+    }
+
+    /// Downloads one version and tells how it went.
+    pub async fn get(self, source: SourceKind, id: &str, variant: &Variant, version: &str) {
+        if self.download(source, id, variant, version).await {
+            if let Some(m) = self.media(source, id, variant, version) {
+                self.kept(m.kept(false), !m.needs_internet.is_empty());
+            }
+        } else if let Some(e) = self
+            .failed
+            .with_untracked(|f| f.get(&job(source, id, variant, version)).cloned())
+        {
+            self.fail(e);
+        }
     }
 
     pub fn fail(self, text: impl Into<String>) {

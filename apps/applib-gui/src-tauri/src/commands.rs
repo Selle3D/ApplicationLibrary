@@ -155,7 +155,7 @@ pub async fn versions(source: SourceKind, id: String) -> R<Vec<String>> {
     blocking(move || applib_app::versions(source, &id).map_err(text)).await
 }
 
-/// What was kept, in a sentence.
+/// What was kept, in a sentence, and whether it needs internet to install.
 #[tauri::command]
 pub async fn add(
     app: AppHandle,
@@ -163,18 +163,13 @@ pub async fn add(
     source: SourceKind,
     id: String,
     wish: Wish,
-) -> R<String> {
+) -> R<(String, bool)> {
     blocking(move || {
         let kept = program()?
             .add(source, &id, &wish, &teller(app, job))
             .map_err(text)?;
         let m = &kept.media;
-        let what = format!("{} {} ({})", m.name, m.version, m.variant.label());
-        Ok(if kept.already {
-            format!("{what} was in the library already")
-        } else {
-            format!("{what} is in the library")
-        })
+        Ok((m.kept(kept.already), !m.needs_internet.is_empty()))
     })
     .await
 }

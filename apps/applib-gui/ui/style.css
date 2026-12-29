@@ -138,6 +138,7 @@ th button span { display: inline-block; width: 14px; margin-left: 4px; font-size
 td { white-space: nowrap; }
 td b { font-size: 15px; }
 td small { display: block; }
+small.online { color: light-dark(#8a5a12, #e3ad4f); font-weight: 600; }
 td { vertical-align: middle; }
 td.name, td.id, td.status { white-space: normal; overflow-wrap: anywhere; }
 td.name { min-width: 190px; }

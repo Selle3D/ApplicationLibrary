@@ -131,6 +131,15 @@ fn a_newer_version_is_found_downloaded_and_the_old_one_kept() {
     let (app, variant, latest) = &updates[0];
     let kept = p.download(app, variant, Some(latest), QUIET).unwrap();
     assert!(!kept.already);
+    let mut m = kept.media.clone();
+    assert_eq!(
+        m.kept(false),
+        "App a.a 2 (x64 msi machine) is in the library"
+    );
+    m.needs_internet = vec!["why".into()];
+    assert!(m.kept(false).contains("not all it needs"));
+    m.files.clear();
+    assert!(m.kept(false).contains("not its installer"));
     // Without another scan.
     assert!(p.updates().unwrap().is_empty());
     let v = &p.view().unwrap().apps[0].variants[0];
