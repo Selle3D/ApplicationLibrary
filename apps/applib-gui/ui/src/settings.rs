@@ -1,3 +1,4 @@
+use applib_types::Theme;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -58,6 +59,15 @@ pub fn SettingsPage() -> impl IntoView {
             c.reload().await;
         });
     };
+    let paint = move |theme: String| {
+        spawn_local(async move {
+            let r: Result<(), String> = api::call("set_theme", json!({ "theme": theme })).await;
+            if let Err(e) = r {
+                c.fail(e);
+            }
+            c.reload().await;
+        });
+    };
     let choose = move |_| {
         spawn_local(async move {
             match api::call::<bool>("choose_adtwrap", json!({})).await {
@@ -79,6 +89,16 @@ pub fn SettingsPage() -> impl IntoView {
                 <span class="hush">{move || c.jobs.with(|j| j.get(VERIFY).cloned())}</span>
             </div>
             {move || problems.get().into_iter().map(|p| view! { <p class="bad">{p}</p> }).collect_view()}
+
+            <h2>"Appearance"</h2>
+            <label class="field theme">
+                <span class="hush">"Theme"</span>
+                <select on:change=move |e| paint(event_target_value(&e))>
+                    {[(Theme::System, "System"), (Theme::Light, "Light"), (Theme::Dark, "Dark")].map(|(t, name)| view! {
+                        <option value=t.as_str() selected=move || set().theme == t>{name}</option>
+                    }).collect_view()}
+                </select>
+            </label>
 
             <h2>"Integrations"</h2>
             <label class="check">

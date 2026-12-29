@@ -36,8 +36,16 @@ macro_rules! names {
 
 names!(SourceKind { Winget = "winget", Choco = "choco" });
 names!(Arch { X64 = "x64", X86 = "x86", Arm64 = "arm64", Arm = "arm", Neutral = "neutral" });
+names!(Theme { System = "system", Light = "light", Dark = "dark" });
 names!(Scope { Machine = "machine", User = "user" });
 names!(Kind { Msi = "msi", Exe = "exe", Msix = "msix", Zip = "zip", Portable = "portable" });
+
+impl Default for Theme {
+    /// As Windows is set.
+    fn default() -> Self {
+        Theme::System
+    }
+}
 
 impl SourceKind {
     /// The name people know it by.
@@ -308,6 +316,7 @@ pub struct Wish {
 #[serde(default)]
 pub struct Settings {
     pub library: Option<String>,
+    pub theme: Theme,
     pub adtwrap: Adtwrap,
 }
 

@@ -27,11 +27,17 @@ fn main() {
                 .on_navigation(|_, url| stays_in_app(url))
                 .build(),
         )
+        .setup(|app| {
+            let theme = applib_app::settings::load().map(|s| s.theme);
+            commands::show_theme(app.handle(), theme.unwrap_or_default());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::state,
             commands::choose_library,
             commands::choose_adtwrap,
             commands::set_adtwrap,
+            commands::set_theme,
             commands::search,
             commands::versions,
             commands::add,

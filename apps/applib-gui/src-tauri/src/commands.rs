@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use applib_app::{Program, adtwrap, settings};
 use applib_core::Library;
 use applib_types::relpath::relative_path_problem;
-use applib_types::{Hit, LibraryView, Settings, SourceKind, Variant, Wish};
+use applib_types::{Hit, LibraryView, Settings, SourceKind, Theme, Variant, Wish};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
@@ -118,6 +118,27 @@ pub async fn set_adtwrap(enabled: bool) -> R<()> {
         let mut s = settings::load().map_err(text)?;
         s.adtwrap.enabled = enabled;
         settings::save(&s).map_err(text)
+    })
+    .await
+}
+
+/// The window's frame and its page both follow this.
+pub fn show_theme(app: &AppHandle, theme: Theme) {
+    app.set_theme(match theme {
+        Theme::System => None,
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::Dark => Some(tauri::Theme::Dark),
+    });
+}
+
+#[tauri::command]
+pub async fn set_theme(app: AppHandle, theme: Theme) -> R<()> {
+    blocking(move || {
+        let mut s = settings::load().map_err(text)?;
+        s.theme = theme;
+        settings::save(&s).map_err(text)?;
+        show_theme(&app, theme);
+        Ok(())
     })
     .await
 }
