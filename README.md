@@ -53,6 +53,9 @@ for winget the manifest is found through the index winget keeps on this computer
 manifest or the Chocolatey package beside it tells: silent switches, product and upgrade codes, return
 codes, links and release notes. It is read from the library, so it works without internet.
 
+**How far a download has come** is shown with its size. winget tells that only to a console, so it runs in
+one that is not seen; should that fail, the download goes on without it.
+
 **winget** downloads run one at a time for each user, also when the window and `applib` are used
 together: two winget downloads of the same version disturb each other.
 

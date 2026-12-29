@@ -7,7 +7,7 @@ use leptos::task::spawn_local;
 use serde_json::json;
 
 use crate::table::Heading;
-use crate::{Ctx, Icon, Page, api, ctx, job, size, when};
+use crate::{Ctx, Doing, Icon, Page, api, ctx, job, size, when};
 
 #[component]
 pub fn Library() -> impl IntoView {
@@ -317,15 +317,23 @@ fn Versions(
         .map(|latest| {
             let key = job(source, &id, &v.variant, &latest);
             let (k1, k2) = (key.clone(), key);
+            let busy = {
+                let k = k1.clone();
+                Memo::new(move |_| c.running(&k))
+            };
             let (id, variant, version) = (id.clone(), v.variant.clone(), latest.clone());
             let released = v.released.clone();
             view! {
                 <tr class="offer">
                     <td><span class="number new">{latest}</span></td>
-                    <td colspan="4">{move || c.jobs.with(|j| j.get(&k1).cloned()).unwrap_or_else(|| match &released {
-                        Some(d) => format!("Not in the library. Released {d}"),
-                        None => "Not in the library".into(),
-                    })}</td>
+                    <td colspan="4">{move || if busy.get() {
+                        view! { <Doing job=k1.clone()/> }.into_any()
+                    } else {
+                        view! { {match &released {
+                            Some(d) => format!("Not in the library. Released {d}"),
+                            None => "Not in the library".into(),
+                        }} }.into_any()
+                    }}</td>
                     <td><button class="main" disabled=move || c.running(&k2) on:click=move |_| {
                         let (id, variant, version) = (id.clone(), variant.clone(), version.clone());
                         spawn_local(async move {
@@ -531,6 +539,10 @@ fn Other(source: SourceKind, id: String, v: VariantView) -> impl IntoView {
     let pick = RwSignal::new(String::new());
     let held: Vec<String> = v.held.iter().map(|h| h.media.version.clone()).collect();
     let (id1, variant) = (id.clone(), v.variant);
+    let doing = {
+        let (id, variant) = (id.clone(), variant.clone());
+        Signal::derive(move || job(source, &id, &variant, &pick.get()))
+    };
     let load = move |_| {
         let (id, held) = (id1.clone(), held.clone());
         spawn_local(async move {
@@ -548,7 +560,6 @@ fn Other(source: SourceKind, id: String, v: VariantView) -> impl IntoView {
     let get = StoredValue::new(move || {
         let (id, variant, version) = (id.clone(), variant.clone(), pick.get_untracked());
         spawn_local(async move {
-            c.say(format!("Downloading {id} {version}"));
             if c.download(source, &id, &variant, &version).await {
                 c.say(format!("{id} {version} is in the library"));
             } else if let Some(e) = c
@@ -568,8 +579,9 @@ fn Other(source: SourceKind, id: String, v: VariantView) -> impl IntoView {
                     <select aria-label="Version" on:change=move |e| pick.set(event_target_value(&e))>
                         {all.into_iter().map(|v| view! { <option value=v.clone()>{v.clone()}</option> }).collect_view()}
                     </select>
-                    <button on:click=move |_| get.with_value(|g| g())>"Download"</button>
+                    <button disabled=move || c.running(&doing.get()) on:click=move |_| get.with_value(|g| g())>"Download"</button>
                 </div>
+                <Doing job=doing/>
             }.into_any(),
         }}
     }

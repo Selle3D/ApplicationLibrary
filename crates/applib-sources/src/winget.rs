@@ -10,17 +10,25 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use applib_types::{Arch, Hit, Info, Kind, Role, Scope, SourceKind, Variant};
+use applib_types::{Arch, Hit, Info, Kind, Part, Role, Scope, SourceKind, Variant};
 
 use crate::{
-    Error, Fetched, FetchedFile, Offer, Order, Result, Source, date, io, name_in_url, net,
+    Error, Fetched, FetchedFile, Offer, Order, Pace, Result, Source, date, io, name_in_url, net,
     winget_index,
 };
 use sha2::{Digest, Sha256};
 
+#[cfg(windows)]
+use crate::console;
+
 /// Runs winget; tests answer in its place.
 pub trait Runner: Send + Sync {
     fn run(&self, args: &[&str]) -> Result<Output>;
+    /// As `run`, for a download: `heard` is told how far it has come.
+    fn watched(&self, args: &[&str], heard: &(dyn Fn(Part) + Sync)) -> Result<Output> {
+        let _ = heard;
+        self.run(args)
+    }
 }
 
 pub struct Output {
@@ -56,15 +64,7 @@ fn winget_in(local: &Path) -> Option<PathBuf> {
 
 impl Runner for Exe {
     fn run(&self, args: &[&str]) -> Result<Output> {
-        let missing = "winget is not installed for this Windows account; install App Installer from the Microsoft Store";
-        let exe = std::env::var_os("LOCALAPPDATA")
-            .and_then(|local| winget_in(Path::new(&local)))
-            .ok_or_else(|| Error::Other(missing.into()))?;
-        // Held until winget is done.
-        let _turn = (args.first() == Some(&"download"))
-            .then(download_turn)
-            .transpose()?;
-        let mut cmd = Command::new(exe);
+        let mut cmd = Command::new(winget_exe()?);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -84,6 +84,62 @@ impl Runner for Exe {
             text: text.trim_end().to_string(),
         })
     }
+
+    fn watched(&self, args: &[&str], heard: &(dyn Fn(Part) + Sync)) -> Result<Output> {
+        // Held until winget is done.
+        let _turn = download_turn()?;
+        #[cfg(windows)]
+        {
+            let (mut tail, mut last, mut pace) = (Vec::new(), None, Pace::new());
+            let ran = console::run(&winget_exe()?, args, |piece| {
+                tail.extend_from_slice(piece);
+                // The newest is all that counts, and it is far shorter than this.
+                tail.drain(..tail.len().saturating_sub(4096));
+                let part = shown_part(&console::plain(&String::from_utf8_lossy(&tail)));
+                if part.is_some() && part != last && pace.now() {
+                    last = part;
+                    part.into_iter().for_each(heard);
+                }
+            });
+            if let Ok((code, shown)) = ran {
+                let text = lines(&console::plain(&String::from_utf8_lossy(&shown)));
+                return Ok(Output { code, text });
+            }
+        }
+        // It did not start in a console of its own: then without telling how far it is.
+        let _ = heard;
+        self.run(args)
+    }
+}
+
+fn winget_exe() -> Result<PathBuf> {
+    let missing = "winget is not installed for this Windows account; install App Installer from the Microsoft Store";
+    std::env::var_os("LOCALAPPDATA")
+        .and_then(|local| winget_in(Path::new(&local)))
+        .ok_or_else(|| Error::Other(missing.into()))
+}
+
+/// The last "12.3 MB / 60.5 MB" in what winget has shown.
+fn shown_part(text: &str) -> Option<Part> {
+    let bytes = |number: &str, unit: &str| {
+        let by = match unit {
+            "B" => 1.0,
+            "KB" => 1024.0,
+            "MB" => 1_048_576.0,
+            "GB" => 1_073_741_824.0,
+            _ => return None,
+        };
+        let n: f64 = number.replace(',', ".").parse().ok()?;
+        (n >= 0.0).then_some((n * by) as u64)
+    };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.windows(5).rev().find_map(|w| {
+        let total = bytes(w[3], w[4]).filter(|t| *t > 0)?;
+        (w[2] == "/").then_some(Part {
+            done: bytes(w[0], w[1])?.min(total),
+            total: Some(total),
+        })
+    })
 }
 
 /// Waits until no other download by winget runs for this user, in this program or another
@@ -158,6 +214,8 @@ fn check_locale(l: &str) -> Result<&str> {
         .ok_or_else(|| Error::Other(format!("{l} is not a language, such as sv-SE")))
 }
 
+const AGREED: [&str; 2] = ["--accept-source-agreements", "--disable-interactivity"];
+
 pub struct Winget<R = Exe>(pub R);
 
 /// One way to ask for an installer.
@@ -205,19 +263,15 @@ impl<'a> Ask<'a> {
 
 impl<R: Runner> Winget<R> {
     fn run(&self, args: &[&str]) -> Result<Output> {
-        let all = [
-            args,
-            &["--accept-source-agreements", "--disable-interactivity"],
-        ]
-        .concat();
-        self.patiently(&all)
+        let all = [args, &AGREED].concat();
+        self.patiently(|| self.0.run(&all))
     }
 
     /// Runs winget again when it failed to start properly.
-    fn patiently(&self, args: &[&str]) -> Result<Output> {
+    fn patiently(&self, run: impl Fn() -> Result<Output>) -> Result<Output> {
         let mut tries = 1;
         loop {
-            let out = self.0.run(args)?;
+            let out = run()?;
             if out.code != INTERNAL || tries == TRIES {
                 return Ok(out);
             }
@@ -236,6 +290,7 @@ impl<R: Runner> Winget<R> {
         version: Option<&str>,
         asks: &[Ask<'_>],
         dir: &Path,
+        heard: &(dyn Fn(Part) + Sync),
     ) -> Result<(PathBuf, PathBuf, Manifest)> {
         std::fs::create_dir_all(dir).map_err(io(dir))?;
         let dir_text = dir.display().to_string();
@@ -248,7 +303,8 @@ impl<R: Runner> Winget<R> {
                 args.extend(["--version", v]);
             }
             args.extend(ask.args());
-            let out = self.run(&args)?;
+            args.extend(AGREED);
+            let out = self.patiently(|| self.0.watched(&args, heard))?;
             match out.code {
                 0 => {
                     got = true;
@@ -307,7 +363,8 @@ impl<R: Runner> Winget<R> {
             }
             seen.push(id.to_ascii_lowercase());
             let id = check_id(&id)?;
-            (order.say)(&format!("Downloading {id}, which it needs"));
+            let doing = format!("Downloading {id}, which it needs");
+            (order.say)(doing.as_str().into());
             let folder = format!("Dependencies/{id}");
             let asks = [
                 Ask {
@@ -317,7 +374,13 @@ impl<R: Runner> Winget<R> {
                 Ask::default(),
             ];
             let (installer, yaml, m) = self
-                .fetch(id, None, &asks, &order.dir.join(&folder))
+                .fetch(
+                    id,
+                    None,
+                    &asks,
+                    &order.dir.join(&folder),
+                    &order.part(&doing),
+                )
                 .map_err(|e| {
                     Error::Other(format!("{id}, which {} needs, failed: {e}", order.id))
                 })?;
@@ -347,13 +410,11 @@ impl<R: Runner> Source for Winget<R> {
     }
 
     fn refresh(&self) -> Result<()> {
-        let out = self.patiently(&[
-            "source",
-            "update",
-            "--name",
-            "winget",
-            "--disable-interactivity",
-        ])?;
+        let args = ["source", "update", "--name", "winget"];
+        let out = self.patiently(|| {
+            self.0
+                .run(&[&args[..], &["--disable-interactivity"]].concat())
+        })?;
         if out.code == 0 {
             Ok(())
         } else {
@@ -453,8 +514,10 @@ impl<R: Runner> Source for Winget<R> {
                     .collect()
             }
         };
-        (order.say)(&format!("Downloading {id}"));
-        let (installer, yaml, m) = self.fetch(id, version, &asks, order.dir)?;
+        let doing = format!("Downloading {id}");
+        (order.say)(doing.as_str().into());
+        let (installer, yaml, m) =
+            self.fetch(id, version, &asks, order.dir, &order.part(&doing))?;
         if m.name.is_empty() || m.publisher.is_empty() || m.version.is_empty() {
             return Err(Error::Other(format!(
                 "the manifest of {id} does not name its publisher, name and version"
@@ -924,6 +987,50 @@ ManifestType: merged
         );
         assert!(paths.iter().all(|p| dir.path().join(p).is_file()));
         assert_eq!(got.notes, ["Needs the Windows features NetFx3"]);
+    }
+
+    #[test]
+    fn how_far_a_download_has_come() {
+        let shown = "Downloading https://a/b\n  ███▒▒▒  1024 KB / 60.5 MB\r  ████▒▒  12,5 MB / 60,5 MB\r  █ 13 MB / 6";
+        let part = shown_part(shown).unwrap();
+        assert_eq!(part.done, 13_107_200);
+        assert_eq!(part.percent(), Some(20));
+        assert_eq!(part.to_string(), "12 MB of 60 MB (20%)");
+        assert_eq!(shown_part("x64 / arm64 is 5 MB / of"), None);
+    }
+
+    /// `cargo test -p applib-sources -- --ignored --nocapture`
+    #[test]
+    #[ignore = "downloads VLC"]
+    fn a_real_download_tells_how_far_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let steps = Mutex::new(Vec::new());
+        let wish = Wish::default();
+        let got = Winget(Exe).download(&Order {
+            id: "VideoLAN.VLC",
+            wish: &wish,
+            pinned: None,
+            dir: dir.path(),
+            say: &|s| steps.lock().unwrap().push(s),
+        });
+        let steps = steps.into_inner().unwrap();
+        for s in &steps {
+            println!(
+                "{} {}",
+                s.text,
+                s.part.map(|p| p.to_string()).unwrap_or_default()
+            );
+        }
+        got.unwrap();
+        assert!(steps.iter().filter(|s| s.part.is_some()).count() > 2);
+        let e = Winget(Exe).fetch(
+            "No.Such.Thing",
+            None,
+            &[Ask::default()],
+            dir.path(),
+            &|_| {},
+        );
+        println!("{}", e.err().unwrap());
     }
 
     #[test]

@@ -265,6 +265,62 @@ impl Section {
     }
 }
 
+/// What is being done, for whoever waits for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub text: String,
+    /// How far a download has come.
+    pub part: Option<Part>,
+}
+
+/// Bytes so far, and in all when that is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+impl<T: Into<String>> From<T> for Step {
+    fn from(text: T) -> Step {
+        Step {
+            text: text.into(),
+            part: None,
+        }
+    }
+}
+
+impl Part {
+    pub fn percent(self) -> Option<u64> {
+        let total = self.total.filter(|t| *t > 0)?;
+        Some((self.done.min(total) as u128 * 100 / total as u128) as u64)
+    }
+}
+
+impl std::fmt::Display for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", size(self.done))?;
+        if let (Some(total), Some(percent)) = (self.total, self.percent()) {
+            write!(f, " of {} ({percent}%)", size(total))?;
+        }
+        Ok(())
+    }
+}
+
+/// A file size as people read it.
+pub fn size(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else if mb >= 10.0 {
+        format!("{mb:.0} MB")
+    } else if mb >= 1.0 {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{} kB", bytes.div_ceil(1024))
+    }
+}
+
 /// What the last scan found for one variant: `.applib\scan.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {

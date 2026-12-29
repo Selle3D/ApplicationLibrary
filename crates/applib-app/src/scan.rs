@@ -41,7 +41,7 @@ impl Program {
                                         .unwrap_or_else(PoisonError::into_inner)
                                         .extend(found);
                                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                                    say(&format!("Scanned {n} of {total}: {}", app.name));
+                                    say(format!("Scanned {n} of {total}: {}", app.name).into());
                                 }
                             });
                         }

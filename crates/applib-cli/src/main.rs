@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use applib_app::{Error, Kept, Program, Result, adtwrap, search, settings, versions};
 use applib_core::Library;
-use applib_types::{App, Arch, Kind, Scope, SourceKind, Status, Variant, Wish};
+use applib_types::{App, Arch, Kind, Scope, SourceKind, Status, Step, Variant, Wish};
 use clap::{Args, Parser, Subcommand};
 
 /// Keeps a library of installers from winget and Chocolatey, and finds newer versions.
@@ -121,8 +121,16 @@ fn main() -> ExitCode {
     }
 }
 
-fn say(text: &str) {
-    eprintln!("{text}");
+fn say(step: Step) {
+    use std::io::{IsTerminal, Write};
+    let mut err = std::io::stderr().lock();
+    // How far a download has come is written over itself, and not at all to a file.
+    let _ = match step.part {
+        Some(p) if err.is_terminal() => write!(err, "\r  {p}\x1b[K").and_then(|()| err.flush()),
+        Some(_) => Ok(()),
+        None if err.is_terminal() => writeln!(err, "\r{}\x1b[K", step.text),
+        None => writeln!(err, "{}", step.text),
+    };
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {

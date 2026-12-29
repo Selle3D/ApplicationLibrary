@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use applib_core::{Library, Put, sha256_file};
 use applib_sources::{Fetched, Order, Source, choco::Choco, winget::Winget};
 use applib_types::{
-    App, AppView, FileEntry, Found, Held, Hit, Info, LibraryView, Media, SourceKind, Status,
+    App, AppView, FileEntry, Found, Held, Hit, Info, LibraryView, Media, SourceKind, Status, Step,
     Variant, VariantView, Wish,
 };
 
@@ -32,7 +32,7 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Told what is being done, in a few words.
-pub type Say<'a> = &'a (dyn Fn(&str) + Sync);
+pub type Say<'a> = &'a (dyn Fn(Step) + Sync);
 
 pub struct Program {
     pub library: Library,
@@ -182,7 +182,7 @@ impl Program {
     }
 
     fn keep(&self, app: &App, got: Fetched, dir: &Path, say: Say<'_>) -> Result<Kept> {
-        say("Copying to the library");
+        say("Copying to the library".into());
         let mut files = Vec::new();
         for f in got.files {
             let path = dir.join(&f.path);
@@ -213,7 +213,7 @@ impl Program {
             Put::AlreadyThere(f) => (f, true),
         };
         if self.library.icon(app).is_none_or(|i| i.is_empty()) {
-            say("Finding its icon");
+            say("Finding its icon".into());
             self.find_icon(app, &media, dir);
         }
         Ok(Kept {
@@ -312,7 +312,7 @@ impl Program {
             let (media, bad) = self.library.media(&app)?;
             problems.extend(bad.into_iter().map(|p| p.what));
             for (folder, m) in media {
-                say(&format!("Checking {} {}", app.name, m.version));
+                say(format!("Checking {} {}", app.name, m.version).into());
                 count += 1;
                 problems.extend(
                     self.library

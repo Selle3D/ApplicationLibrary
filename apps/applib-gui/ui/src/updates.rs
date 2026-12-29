@@ -8,7 +8,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::table::Heading;
-use crate::{Icon, Page, SCAN, ctx, job, when};
+use crate::{Doing, Icon, Page, SCAN, ctx, job, when};
 
 /// What the list can be sorted by.
 #[derive(Clone, Copy, PartialEq)]
@@ -270,6 +270,10 @@ fn Row(i: Item, off: RwSignal<HashSet<String>>) -> impl IntoView {
     let bad = matches!(i.status, Status::Failed | Status::NotFound);
     let status = i.reason.clone().unwrap_or_else(|| i.status.label().into());
     let k = i.job();
+    let busy = {
+        let k = k.clone();
+        Memo::new(move |_| c.running(&k))
+    };
     let (source, id) = (i.source, i.id.clone());
     view! {
         <tr>
@@ -288,8 +292,8 @@ fn Row(i: Item, off: RwSignal<HashSet<String>>) -> impl IntoView {
             <td class="number">{i.held.clone().unwrap_or_else(|| "none".into())}</td>
             <td><span class="number" class:new=update>{latest}</span></td>
             <td class="status">{move || {
-                if let Some(t) = c.jobs.with(|j| j.get(&k).cloned()) {
-                    view! { <span class="told">{t}</span> }.into_any()
+                if busy.get() {
+                    view! { <Doing job=k.clone()/> }.into_any()
                 } else if let Some(t) = c.failed.with(|f| f.get(&k).cloned()) {
                     view! { <span class="bad">{t}</span> }.into_any()
                 } else {

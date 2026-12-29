@@ -3,6 +3,8 @@
 //! the files of this one.
 
 pub mod choco;
+#[cfg(windows)]
+mod console;
 mod manifest;
 mod net;
 mod script;
@@ -11,7 +13,7 @@ mod winget_index;
 
 use std::path::{Path, PathBuf};
 
-use applib_types::{Hit, Info, Role, SourceKind, Variant, Wish};
+use applib_types::{Hit, Info, Part, Role, SourceKind, Step, Variant, Wish};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -50,7 +52,38 @@ pub struct Order<'a> {
     /// An empty folder of its own.
     pub dir: &'a Path,
     /// Told what is being done, in a few words.
-    pub say: &'a (dyn Fn(&str) + Sync),
+    pub say: &'a (dyn Fn(Step) + Sync),
+}
+
+impl Order<'_> {
+    /// Tells how far the download called `text` has come.
+    pub(crate) fn part<'b>(&'b self, text: &'b str) -> impl Fn(Part) + Sync + 'b {
+        move |part| {
+            (self.say)(Step {
+                text: text.into(),
+                part: Some(part),
+            });
+        }
+    }
+}
+
+/// Lets a few messages a second through; more than that is only work for the window.
+pub(crate) struct Pace(Option<std::time::Instant>);
+
+impl Pace {
+    pub(crate) fn new() -> Pace {
+        Pace(None)
+    }
+
+    pub(crate) fn now(&mut self) -> bool {
+        let due = self
+            .0
+            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(200));
+        if due {
+            self.0 = Some(std::time::Instant::now());
+        }
+        due
+    }
 }
 
 /// What was downloaded into the order's folder, every file checked by its source's checksum.

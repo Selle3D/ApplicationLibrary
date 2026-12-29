@@ -86,7 +86,7 @@ pub fn SettingsPage() -> impl IntoView {
             <div class="actions">
                 <button on:click=move |_| choose_library(c)>"Change folder"</button>
                 <button disabled=move || c.running(VERIFY) || c.library().is_none() on:click=verify>"Check all files"</button>
-                <span class="hush">{move || c.jobs.with(|j| j.get(VERIFY).cloned())}</span>
+                <span class="hush">{move || c.jobs.with(|j| j.get(VERIFY).map(|s| s.text.clone()))}</span>
             </div>
             {move || problems.get().into_iter().map(|p| view! { <p class="bad">{p}</p> }).collect_view()}
 

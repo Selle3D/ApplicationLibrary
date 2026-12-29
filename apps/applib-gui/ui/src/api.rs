@@ -1,6 +1,6 @@
 //! Calls to the backend's commands and its progress messages.
 
-use applib_types::{LibraryView, Settings};
+use applib_types::{LibraryView, Settings, Step};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -35,7 +35,7 @@ pub async fn call<T: DeserializeOwned>(cmd: &str, args: impl Serialize) -> Resul
 
 /// Calls `f` with the job and text of every progress message, for as long as the window
 /// lives.
-pub async fn on_progress(mut f: impl FnMut(String, String) + 'static) {
+pub async fn on_progress(mut f: impl FnMut(String, Step) + 'static) {
     #[derive(Deserialize)]
     struct Event {
         payload: Progress,
@@ -43,11 +43,12 @@ pub async fn on_progress(mut f: impl FnMut(String, String) + 'static) {
     #[derive(Deserialize)]
     struct Progress {
         job: String,
-        text: String,
+        #[serde(flatten)]
+        step: Step,
     }
     let c = Closure::<dyn FnMut(JsValue)>::new(move |v| {
         if let Ok(e) = serde_wasm_bindgen::from_value::<Event>(v) {
-            f(e.payload.job, e.payload.text);
+            f(e.payload.job, e.payload.step);
         }
     });
     let _ = tauri_listen("progress", &c).await;

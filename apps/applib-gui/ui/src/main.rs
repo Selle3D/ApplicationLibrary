@@ -10,7 +10,8 @@ mod updates;
 
 use std::collections::HashMap;
 
-use applib_types::{LibraryView, SourceKind, Status, Variant};
+pub use applib_types::size;
+use applib_types::{LibraryView, SourceKind, Status, Step, Variant};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -42,7 +43,7 @@ pub struct Ctx {
     pub state: RwSignal<Option<api::State>>,
     pub page: RwSignal<Page>,
     /// What is running, by job, and how far it is.
-    pub jobs: RwSignal<HashMap<String, String>>,
+    pub jobs: RwSignal<HashMap<String, Step>>,
     /// Jobs that failed, and why, until they are tried again.
     pub failed: RwSignal<HashMap<String, String>>,
     pub notice: RwSignal<Option<Notice>>,
@@ -211,20 +212,6 @@ pub fn ctx() -> Ctx {
     expect_context()
 }
 
-pub fn size(bytes: u64) -> String {
-    #[allow(clippy::cast_precision_loss)]
-    let mb = bytes as f64 / 1_048_576.0;
-    if mb >= 1024.0 {
-        format!("{:.1} GB", mb / 1024.0)
-    } else if mb >= 10.0 {
-        format!("{mb:.0} MB")
-    } else if mb >= 1.0 {
-        format!("{mb:.1} MB")
-    } else {
-        format!("{} kB", bytes.div_ceil(1024))
-    }
-}
-
 /// A record's UTC time in the user's own time zone and format.
 pub fn when(utc: &str) -> String {
     let d = js_sys::Date::new(&utc.into());
@@ -256,11 +243,11 @@ fn App() -> impl IntoView {
     };
     provide_context(c);
     spawn_local(async move {
-        api::on_progress(move |job, text| {
+        api::on_progress(move |job, step| {
             // One that arrives after its job ended must not start it again.
             c.jobs.update(|j| {
                 if let Some(t) = j.get_mut(&job) {
-                    *t = text;
+                    *t = step;
                 }
             });
         })
@@ -346,7 +333,7 @@ fn Top() -> impl IntoView {
         }
     };
     let scanned = move || match c.jobs.with(|j| j.get(SCAN).cloned()) {
-        Some(t) => t,
+        Some(s) => s.text,
         None => match c.library().and_then(|l| l.scanned_at) {
             Some(at) => format!("Last scan {}", when(&at)),
             None => "Not scanned yet".into(),
@@ -396,5 +383,26 @@ fn Welcome() -> impl IntoView {
             }}
             <button class="main" on:click=move |_| settings::choose_library(c)>"Choose folder"</button>
         </section>
+    }
+}
+
+/// What a job is doing, and for a download how much of it is here. Nothing without a job.
+#[component]
+pub fn Doing(#[prop(into)] job: Signal<String>) -> impl IntoView {
+    let c = ctx();
+    let step = Memo::new(move |_| c.jobs.with(|j| job.with(|k| j.get(k).cloned())));
+    // Apart, so that a screen reader is told what is being done and not each percent.
+    let text = Memo::new(move |_| step.with(|s| s.as_ref().map(|s| s.text.clone())));
+    let part = Memo::new(move |_| step.with(|s| s.as_ref().and_then(|s| s.part)));
+    let measured = Memo::new(move |_| part.get().is_some_and(|p| p.percent().is_some()));
+    let percent = move || part.get().and_then(|p| p.percent()).unwrap_or_default();
+    view! {
+        <div class="doing">
+            <span role="status">{text}</span>
+            <Show when=move || measured.get()>
+                <progress max="100" value=move || percent().to_string() aria-label="Downloaded"></progress>
+            </Show>
+            <span class="number">{move || part.get().map(|p| p.to_string())}</span>
+        </div>
     }
 }

@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
-use crate::{Ctx, Icon, Page, api, ctx};
+use crate::{Ctx, Doing, Icon, Page, api, ctx};
 
 /// How many pictures are asked for at once.
 const AT_ONCE: usize = 6;
@@ -226,7 +226,7 @@ fn Choose(hit: Hit) -> impl IntoView {
                 <button class="main" disabled=move || c.running(&k1) on:click=add>"Download and add"</button>
                 <button on:click=move |_| c.page.set(Page::Library)>"Go to library"</button>
             </div>
-            <p class="hush" role="status">{move || c.jobs.with(|j| j.get(&k2).cloned())}</p>
+            <Doing job=k2/>
         </aside>
     }
 }

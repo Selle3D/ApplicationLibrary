@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use applib_app::{Program, adtwrap, settings};
 use applib_core::Library;
 use applib_types::relpath::relative_path_problem;
-use applib_types::{Hit, Info, LibraryView, Settings, SourceKind, Theme, Variant, Wish};
+use applib_types::{Hit, Info, LibraryView, Settings, SourceKind, Step, Theme, Variant, Wish};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
@@ -31,14 +31,15 @@ fn program() -> R<Program> {
 }
 
 /// Sends what is being done to whoever asked for it as `job`.
-fn teller(app: AppHandle, job: String) -> impl Fn(&str) + Sync {
+fn teller(app: AppHandle, job: String) -> impl Fn(Step) + Sync {
     #[derive(Clone, Serialize)]
     struct Progress<'a> {
         job: &'a str,
-        text: &'a str,
+        #[serde(flatten)]
+        step: Step,
     }
-    move |text| {
-        let _ = app.emit("progress", Progress { job: &job, text });
+    move |step| {
+        let _ = app.emit("progress", Progress { job: &job, step });
     }
 }
 

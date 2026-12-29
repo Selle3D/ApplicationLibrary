@@ -3,19 +3,19 @@
 //! beside them. No script is ever run.
 
 use std::collections::VecDeque;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use applib_types::relpath::plain_name_problem;
-use applib_types::{Hit, Info, Role, Section, SourceKind, Variant, version};
+use applib_types::{Hit, Info, Part, Role, Section, SourceKind, Variant, version};
 use base64::Engine;
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::script::{self, Download};
 use crate::{
-    Error, Fetched, FetchedFile, Offer, Order, Result, Source, date, io, name_in_url, net,
+    Error, Fetched, FetchedFile, Offer, Order, Pace, Result, Source, date, io, name_in_url, net,
 };
 
 const FEED: &str = "https://community.chocolatey.org/api/v2/";
@@ -43,7 +43,7 @@ const INSTALLERS: &[&str] = &[
 /// The two things asked of the network; tests answer in its place.
 pub trait Web: Send + Sync {
     fn text(&self, url: &str) -> Result<String>;
-    fn file(&self, url: &str, to: &Path) -> Result<()>;
+    fn file(&self, url: &str, to: &Path, heard: &dyn Fn(Part)) -> Result<()>;
 }
 
 pub struct Net;
@@ -66,12 +66,26 @@ impl Web for Net {
             .map_err(|e| Error::Other(format!("{url}: {e}")))
     }
 
-    fn file(&self, url: &str, to: &Path) -> Result<()> {
-        let mut body = Net::get(url, true)?.into_reader();
+    fn file(&self, url: &str, to: &Path, heard: &dyn Fn(Part)) -> Result<()> {
+        let body = Net::get(url, true)?;
+        let total = body.content_length();
+        let mut body = body.into_reader();
         let mut out = std::fs::File::create_new(to).map_err(io(to))?;
-        std::io::copy(&mut body, &mut out)
-            .map(|_| ())
-            .map_err(|e| Error::Other(format!("{url} broke off: {e}")))
+        let (mut done, mut pace) = (0, Pace::new());
+        let mut buffer = vec![0; 128 << 10];
+        loop {
+            let n = body
+                .read(&mut buffer)
+                .map_err(|e| Error::Other(format!("{url} broke off: {e}")))?;
+            if n == 0 {
+                return Ok(());
+            }
+            out.write_all(&buffer[..n]).map_err(io(to))?;
+            done += n as u64;
+            if pace.now() {
+                heard(Part { done, total });
+            }
+        }
     }
 }
 
@@ -176,13 +190,14 @@ impl<W: Web> Choco<W> {
                 format!("{folder}/{name}")
             }
         };
-        (order.say)(&format!("Downloading {} {}", e.id, e.version));
+        let doing = format!("Downloading {} {}", e.id, e.version);
+        (order.say)(doing.as_str().into());
         self.wait();
         let (id, version) = (check_id(&e.id)?, check_version(&e.version)?);
         let name = format!("{id}.{version}.nupkg");
         let url = format!("{FEED}package/{id}/{version}");
         let path = dir.join(&name);
-        self.web.file(&url, &path)?;
+        self.web.file(&url, &path, &order.part(&doing))?;
         check_package(&path, e)?;
         into.files.push(FetchedFile {
             path: place(&name),
@@ -213,10 +228,11 @@ impl<W: Web> Choco<W> {
             if path.exists() {
                 continue;
             }
-            (order.say)(&format!("Downloading {file}"));
+            let doing = format!("Downloading {file}");
+            (order.say)(doing.as_str().into());
             let got = self
                 .web
-                .file(&d.url, &path)
+                .file(&d.url, &path, &order.part(&doing))
                 .and_then(|()| check_sum(&path, &d.checksum));
             if let Err(why) = got {
                 // The package itself is whole, and says so when it is used.
@@ -659,7 +675,7 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| Error::NotFound(url.into()))
         }
-        fn file(&self, url: &str, to: &Path) -> Result<()> {
+        fn file(&self, url: &str, to: &Path, _: &dyn Fn(Part)) -> Result<()> {
             if self.limited {
                 return Err(Error::RateLimited);
             }

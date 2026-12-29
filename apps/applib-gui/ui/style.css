@@ -160,7 +160,11 @@ dl { display: grid; grid-template-columns: minmax(96px, max-content) 1fr; gap: 5
 dt { color: var(--muted); }
 dd { margin: 0; min-width: 0; user-select: text; }
 td.path { white-space: normal; min-width: 180px; }
-.told { color: var(--accent); }
+.doing { display: grid; gap: 4px; color: var(--accent); overflow-wrap: anywhere; }
+progress { appearance: none; width: 100%; max-width: 320px; height: 6px; border: 0; border-radius: 3px; background: var(--line); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; transition: width .2s linear; }
+@media (prefers-reduced-motion: reduce) { progress::-webkit-progress-value { transition: none; } }
 
 .warn { border-left: 4px solid var(--danger); background: var(--surface); padding: 10px 14px; margin-bottom: 14px; overflow-wrap: anywhere; }
 .welcome { margin: auto; max-width: 480px; padding: 32px; display: grid; gap: 14px; justify-items: start; }
