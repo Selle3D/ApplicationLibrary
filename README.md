@@ -44,6 +44,10 @@ one chosen.
 
 ## Sources
 
+**Icons** come from the address the winget manifest or the Chocolatey package names, or else from the
+installer itself, and are kept in `.applib\icons`. A scan finds those of applications that have none
+yet. One without an icon is shown with its initials.
+
 **winget** downloads run one at a time for each user, also when the window and `applib` are used
 together: two winget downloads of the same version disturb each other.
 
@@ -80,6 +84,7 @@ cargo test --workspace
 |---|---|
 | `crates/applib-types` | What the library is made of, shared with the window's front end |
 | `crates/applib-core` | The library on disk |
+| `crates/applib-icons` | The icon in an installer |
 | `crates/applib-sources` | winget and Chocolatey |
 | `crates/applib-app` | Add, download, scan, verify, adtwrap |
 | `crates/applib-cli` | `applib.exe` |

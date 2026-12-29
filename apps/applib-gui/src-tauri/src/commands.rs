@@ -1,6 +1,7 @@
 //! What the front end may ask for. Work runs off the window's own thread, and an error
 //! comes back as the text to show.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use applib_app::{Program, adtwrap, settings};
@@ -209,6 +210,12 @@ pub async fn scan(app: AppHandle, job: String) -> R<()> {
 #[tauri::command]
 pub async fn verify(app: AppHandle, job: String) -> R<(usize, Vec<String>)> {
     blocking(move || program()?.verify(&teller(app, job)).map_err(text)).await
+}
+
+/// The applications' icons, but for the known ones.
+#[tauri::command]
+pub async fn icons(known: Vec<String>) -> R<HashMap<String, String>> {
+    blocking(move || program()?.icons(&known).map_err(text)).await
 }
 
 #[tauri::command]

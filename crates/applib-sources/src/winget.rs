@@ -12,7 +12,10 @@ use std::time::Duration;
 
 use applib_types::{Arch, Hit, Kind, Role, Scope, SourceKind, Variant};
 
-use crate::{Error, Fetched, FetchedFile, Offer, Order, Result, Source, date, io, name_in_url};
+use crate::{
+    Error, Fetched, FetchedFile, Offer, Order, Result, Source, date, io, name_in_url, net,
+};
+use sha2::{Digest, Sha256};
 
 /// Runs winget; tests answer in its place.
 pub trait Runner: Send + Sync {
@@ -407,6 +410,18 @@ impl<R: Runner> Source for Winget<R> {
         Ok(None)
     }
 
+    fn icon(&self, dir: &Path) -> Option<Vec<u8>> {
+        let yaml = std::fs::read_to_string(dir.join("manifest.yaml")).ok()?;
+        let (url, sha256) = published_icon(&yaml)?;
+        net::small(&url).filter(|b| {
+            let got: String = Sha256::digest(b)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            got.eq_ignore_ascii_case(&sha256)
+        })
+    }
+
     fn download(&self, order: &Order<'_>) -> Result<Fetched> {
         let id = check_id(order.id)?;
         let w = order.wish;
@@ -545,6 +560,24 @@ fn failed(what: &str, out: &Output) -> Error {
 fn dashes(l: &str) -> bool {
     let l = l.trim();
     l.len() > 2 && l.chars().all(|c| c == '-')
+}
+
+/// The first icon a manifest names, and its SHA-256.
+fn published_icon(yaml: &str) -> Option<(String, String)> {
+    let mut lines = yaml.lines().skip_while(|l| l.trim_end() != "Icons:");
+    lines.next()?;
+    let (mut url, mut sha256) = (None, None);
+    for l in lines.take_while(|l| l.starts_with([' ', '-'])) {
+        let Some((key, value)) = l.trim_start_matches([' ', '-']).split_once(':') else {
+            continue;
+        };
+        match key.trim() {
+            "IconUrl" if url.is_none() => url = Some(scalar(value.trim())),
+            "IconSha256" if sha256.is_none() => sha256 = Some(scalar(value.trim())),
+            _ => {}
+        }
+    }
+    Some((url?, sha256?))
 }
 
 fn offer(text: &str) -> Option<Offer> {
@@ -926,6 +959,14 @@ ManifestType: merged
             ..pinned
         };
         assert!(get(&fake("inno"), &Wish::default(), Some(&exe)).1.is_ok());
+    }
+
+    #[test]
+    fn the_icon_a_manifest_names() {
+        let yaml = "PackageName: x\nIcons:\n- IconUrl: https://a/b.ico\n  IconFileType: ico\n  IconSha256: 649c\n- IconUrl: https://a/c.ico\n  IconSha256: 77\nTags:\n- IconUrl: no\n";
+        let icon = published_icon(yaml).unwrap();
+        assert_eq!(icon, ("https://a/b.ico".into(), "649c".into()));
+        assert_eq!(published_icon("PackageName: x\nTags:\n- a\n"), None);
     }
 
     /// Fails to start the first times.

@@ -49,6 +49,8 @@ pub struct Ctx {
     pub selected: RwSignal<Option<Selected>>,
     /// The ticked updates are being downloaded, whichever page is open.
     pub updating: RwSignal<bool>,
+    /// The applications' pictures, by their key.
+    pub icons: RwSignal<HashMap<String, String>>,
 }
 
 pub const SCAN: &str = "scan";
@@ -92,6 +94,17 @@ impl Ctx {
             Ok(s) => self.state.set(Some(s)),
             Err(e) => self.fail(e),
         }
+        // They come after, so that the list never waits for its pictures.
+        spawn_local(async move {
+            let known: Vec<String> = self.icons.with_untracked(|i| i.keys().cloned().collect());
+            let new: Result<HashMap<String, String>, String> =
+                api::call("icons", json!({ "known": known })).await;
+            if let Ok(new) = new
+                && !new.is_empty()
+            {
+                self.icons.update(|i| i.extend(new));
+            }
+        });
     }
 
     pub fn running(self, job: &str) -> bool {
@@ -224,6 +237,7 @@ fn App() -> impl IntoView {
         notice: RwSignal::new(None),
         selected: RwSignal::new(None),
         updating: RwSignal::new(false),
+        icons: RwSignal::default(),
     };
     provide_context(c);
     spawn_local(async move {
@@ -265,6 +279,31 @@ fn App() -> impl IntoView {
                 </div>
             })}
         </div>
+    }
+}
+
+/// An application's picture, or its initials on a tile of its own colour.
+#[component]
+pub fn Icon(key: String, name: String) -> impl IntoView {
+    let c = ctx();
+    let initials: String = name
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    let hue = name
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()))
+        % 360;
+    move || match c.icons.with(|i| i.get(&key).cloned()) {
+        Some(url) => view! { <img class="icon" src=url alt=""/> }.into_any(),
+        None => view! {
+            <span class="icon" aria-hidden="true" style=format!("background:hsl({hue} 45% 42%)")>
+                {initials.clone()}
+            </span>
+        }
+        .into_any(),
     }
 }
 

@@ -13,6 +13,8 @@ pub const MEDIA: &str = "media.json";
 const DIR: &str = ".applib";
 /// The layout this program writes; a library with a higher one was made by a newer program.
 const FORMAT: u32 = 1;
+/// Most read of an icon, which others may have put there.
+const MAX_ICON: u64 = 2 << 20;
 /// How old a download on its way in must be to have been given up.
 const ABANDONED: Duration = Duration::from_secs(2 * 24 * 3600);
 
@@ -220,7 +222,35 @@ impl Library {
         let _turn = self.turn()?;
         let p = self.app_file(source, id);
         self.inside.check(&p).map_err(io(&p))?;
-        std::fs::remove_file(&p).map_err(io(&p))
+        std::fs::remove_file(&p).map_err(io(&p))?;
+        let _ = std::fs::remove_file(self.icon_file(source, id));
+        Ok(())
+    }
+
+    /// Without an extension: what it is shows in its first bytes.
+    fn icon_file(&self, source: SourceKind, id: &str) -> PathBuf {
+        let name = folder_part(&format!("{source}.{}", id.to_ascii_lowercase()));
+        self.root.join(DIR).join("icons").join(name)
+    }
+
+    /// The application's picture; empty when it was looked for and there is none, and
+    /// nothing when it has not been looked for.
+    pub fn icon(&self, app: &App) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let file = self
+            .inside
+            .open(&self.icon_file(app.source, &app.id))
+            .ok()?;
+        let mut bytes = Vec::new();
+        file.take(MAX_ICON).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    pub fn put_icon(&self, app: &App, bytes: &[u8]) -> Result<()> {
+        let p = self.icon_file(app.source, &app.id);
+        let dir = p.parent().unwrap_or(&self.root);
+        self.inside.create_dir_all(dir).map_err(io(dir))?;
+        self.inside.write(&p, bytes).map_err(io(&p))
     }
 
     pub fn scan(&self) -> Result<Option<Scan>> {

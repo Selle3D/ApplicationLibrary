@@ -44,6 +44,7 @@ fn main() {
             commands::download,
             commands::scan,
             commands::verify,
+            commands::icons,
             commands::untrack,
             commands::open_folder,
             commands::create_package,

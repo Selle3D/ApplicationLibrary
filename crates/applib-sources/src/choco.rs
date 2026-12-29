@@ -289,6 +289,14 @@ impl<W: Web> Source for Choco<W> {
         Ok(Some(Offer { released }))
     }
 
+    fn icon(&self, dir: &Path) -> Option<Vec<u8>> {
+        let package = std::fs::read_dir(dir)
+            .ok()?
+            .filter_map(|e| Some(e.ok()?.path()))
+            .find(|p| p.extension().is_some_and(|x| x == "nupkg"))?;
+        net::small(&published_icon(&package)?)
+    }
+
     fn download(&self, order: &Order<'_>) -> Result<Fetched> {
         let main = match &order.wish.version {
             Some(v) => self.exact(order.id, v)?,
@@ -499,6 +507,26 @@ fn open(path: &Path) -> std::result::Result<Contents, String> {
         }
     }
     Ok(c)
+}
+
+/// The address of the icon a package's description names.
+fn published_icon(package: &Path) -> Option<String> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(package).ok()?).ok()?;
+    let at = (0..zip.len()).find(|i| {
+        zip.by_index(*i)
+            .is_ok_and(|f| f.name().is_ok_and(|n| n.ends_with(".nuspec")))
+    })?;
+    let mut xml = Vec::new();
+    let f = zip.by_index(at).ok()?;
+    f.take(MOST_SCRIPT).read_to_end(&mut xml).ok()?;
+    let xml = String::from_utf8_lossy(&xml);
+    let doc = roxmltree::Document::parse(xml.trim_start_matches('\u{feff}')).ok()?;
+    let url = doc
+        .descendants()
+        .find(|n| n.has_tag_name_local("iconUrl"))?
+        .text()?
+        .trim();
+    url.starts_with("https://").then(|| url.to_string())
 }
 
 /// The installer's own name, or one made of the package's.

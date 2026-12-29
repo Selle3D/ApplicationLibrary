@@ -5,6 +5,7 @@
 //! <library>\.applib\library.json
 //!                  \apps\<source>.<id>.json
 //!                  \scan.json
+//!                  \icons\                a picture of each application
 //!                  \incoming\             downloads on their way in
 //! <library>\<vendor>\<name>\<version>\<variant>\media.json and the files
 //! ```

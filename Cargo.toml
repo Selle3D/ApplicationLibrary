@@ -14,6 +14,7 @@ rust-version = "1.89"
 [workspace.dependencies]
 applib-types = { path = "crates/applib-types" }
 applib-core = { path = "crates/applib-core" }
+applib-icons = { path = "crates/applib-icons" }
 applib-sources = { path = "crates/applib-sources" }
 applib-app = { path = "crates/applib-app" }
 

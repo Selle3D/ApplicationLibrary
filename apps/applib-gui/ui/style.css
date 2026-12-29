@@ -78,6 +78,10 @@ nav { display: flex; flex: 1; }
 .shelves, .hits { flex: 1; min-width: 0; overflow: auto; padding: 18px 20px 96px; }
 .shelves > input { width: min(360px, 100%); margin-bottom: 14px; }
 .app { display: grid; grid-template-columns: minmax(150px, 230px) 1fr; gap: 20px; padding: 14px 0 0; }
+.icon { flex: none; width: 32px; height: 32px; border-radius: var(--r); object-fit: contain; }
+span.icon { display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 700; }
+.who { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+aside .who { align-items: center; }
 .who h2 { overflow-wrap: anywhere; }
 .variant + .variant { margin-top: 14px; }
 
@@ -137,13 +141,22 @@ th button span { display: inline-block; width: 14px; margin-left: 4px; font-size
 td { white-space: nowrap; }
 td b { font-size: 15px; }
 td small { display: block; }
-td:has(> b), td.bad, td.id { white-space: normal; overflow-wrap: anywhere; }
-td:has(> b) { min-width: 170px; }
+td { vertical-align: middle; }
+td.name, td.id, td.status { white-space: normal; overflow-wrap: anywhere; }
+td.name { min-width: 190px; }
+td.name > div { display: flex; align-items: center; gap: 10px; }
+td.status { min-width: 130px; }
 td.id { min-width: 130px; font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); }
 .tick { width: 40px; padding-right: 0; }
-.tick input { display: block; margin-top: 2px; }
+.tick input { display: block; }
 .number { font-size: 15px; }
 .number.new { background: var(--mark); color: var(--mark-fg); padding: 1px 8px; border-radius: 3px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.seg button { border: 0; border-radius: 0; min-height: 32px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:focus-visible { outline-offset: -3px; }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); font-weight: 600; }
+.seg span { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .told { color: var(--accent); }
 
 .warn { border-left: 4px solid var(--danger); background: var(--surface); padding: 10px 14px; margin-bottom: 14px; overflow-wrap: anywhere; }

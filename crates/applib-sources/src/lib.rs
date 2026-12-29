@@ -106,6 +106,11 @@ pub trait Source: Send + Sync {
     /// What is known of `version` as `variant`; nothing when it does not come as that.
     fn offers(&self, id: &str, version: &str, variant: &Variant) -> Result<Option<Offer>>;
     fn download(&self, order: &Order<'_>) -> Result<Fetched>;
+    /// The picture published for the application whose downloaded files are in `dir`.
+    fn icon(&self, dir: &Path) -> Option<Vec<u8>> {
+        let _ = dir;
+        None
+    }
 }
 
 /// The file name a URL ends in, when it is a plain one with an extension among `exts`.

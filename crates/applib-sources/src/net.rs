@@ -33,6 +33,13 @@ pub fn agent(url: &str, patient: bool) -> ureq::Agent {
         .into()
 }
 
+/// A small file, such as a picture.
+pub fn small(url: &str) -> Option<Vec<u8>> {
+    let answer = agent(url, false).get(url).call().ok()?;
+    let mut body = answer.into_body();
+    body.with_config().limit(1 << 20).read_to_vec().ok()
+}
+
 /// The proxy Windows uses for `url`, if any.
 fn system_proxy(url: &str) -> Option<ureq::Proxy> {
     let list = imp::proxy_list(url)?;

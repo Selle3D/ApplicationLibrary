@@ -6,7 +6,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
-use crate::{Ctx, Page, Selected, api, ctx, job, size, when};
+use crate::{Ctx, Icon, Page, Selected, api, ctx, job, size, when};
 
 /// How many versions stand on a shelf before the rest are folded away.
 const ON_SHELF: usize = 6;
@@ -76,8 +76,11 @@ fn Row(a: AppView) -> impl IntoView {
     view! {
         <article class="app">
             <div class="who">
-                <h2>{app.name.clone()}</h2>
-                <p class="hush">{app.vendor.clone()}</p>
+                <Icon key=app.key() name=app.name.clone()/>
+                <div>
+                    <h2>{app.name.clone()}</h2>
+                    <p class="hush">{app.vendor.clone()}</p>
+                </div>
             </div>
             <div class="variants">
                 {a.variants
@@ -213,7 +216,10 @@ fn Details() -> impl IntoView {
         Some(view! {
             <aside aria-label="Version details">
                 <button class="plain close" on:click=move |_| c.selected.set(None)>"Close"</button>
-                <h2>{a.app.name.clone()}</h2>
+                <div class="who">
+                    <Icon key=a.app.key() name=a.app.name.clone()/>
+                    <h2>{a.app.name.clone()}</h2>
+                </div>
                 <p class="version">{m.version.clone()}</p>
                 <p class="hush">{format!("{} · {} · {}", m.source.label(), m.id, m.variant.label())}</p>
                 <div class="actions">

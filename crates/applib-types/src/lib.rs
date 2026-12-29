@@ -151,6 +151,11 @@ impl App {
     pub fn is(&self, source: SourceKind, id: &str) -> bool {
         self.source == source && self.id.eq_ignore_ascii_case(id)
     }
+
+    /// Names it among all others.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.source, self.id.to_ascii_lowercase())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,7 +240,7 @@ pub struct Found {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
     /// Not looked for yet.

@@ -12,6 +12,7 @@ impl Program {
     pub fn scan(&self, say: Say<'_>) -> Result<Scan> {
         let (apps, _) = self.library.apps()?;
         let total = apps.len();
+        let before = self.library.scan().ok().flatten().unwrap_or_default();
         let done = AtomicUsize::new(0);
         let results = Mutex::new(Vec::new());
         std::thread::scope(|s| {
@@ -20,7 +21,7 @@ impl Program {
                 if mine.is_empty() {
                     continue;
                 }
-                let (done, results) = (&done, &results);
+                let (done, results, before) = (&done, &results, &before);
                 s.spawn(move || {
                     let stale = source.refresh().err().map(|e| e.to_string());
                     let next = AtomicUsize::new(0);
@@ -32,8 +33,9 @@ impl Program {
                                 {
                                     let found = match &stale {
                                         Some(why) => all(app, Status::Failed, Some(why)),
-                                        None => self.look(&**source, app, &stop),
+                                        None => self.look(&**source, app, &stop, before),
                                     };
+                                    self.missing_icon(app);
                                     results
                                         .lock()
                                         .unwrap_or_else(PoisonError::into_inner)
@@ -57,7 +59,7 @@ impl Program {
         })?)
     }
 
-    fn look(&self, source: &dyn Source, app: &App, stop: &AtomicBool) -> Vec<Found> {
+    fn look(&self, source: &dyn Source, app: &App, stop: &AtomicBool, before: &Scan) -> Vec<Found> {
         // Asking on would only make the block last longer.
         if stop.load(Ordering::Relaxed) {
             let why = SourceError::RateLimited.to_string();
@@ -104,6 +106,18 @@ impl Program {
                             reason = Some(e.to_string());
                         }
                     }
+                }
+                if status == Status::UpToDate {
+                    // Asked for once: a version's date does not change.
+                    let known = before.results.iter().find(|f| {
+                        app.is(f.source, &f.id)
+                            && f.variant == *variant
+                            && f.latest.as_ref() == Some(latest)
+                    });
+                    released = known.and_then(|f| f.released.clone()).or_else(|| {
+                        let offer = source.offers(&app.id, latest, variant).ok()??;
+                        offer.released
+                    });
                 }
                 Found {
                     source: app.source,

@@ -1,0 +1,18 @@
+[package]
+name = "applib-icons"
+description = "Finds the icon of an application in its installer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+cab = "0.6"
+ico = "0.6"
+msi = "0.10"
+object = { version = "0.40", default-features = false, features = ["read_core", "pe", "std"] }
+zip.workspace = true

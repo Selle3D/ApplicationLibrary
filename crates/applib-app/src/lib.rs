@@ -3,6 +3,7 @@
 //! ones and check the files.
 
 pub mod adtwrap;
+mod icons;
 mod scan;
 pub mod settings;
 mod when;
@@ -209,6 +210,10 @@ impl Program {
             Put::Added(f) => (f, false),
             Put::AlreadyThere(f) => (f, true),
         };
+        if self.library.icon(app).is_none_or(|i| i.is_empty()) {
+            say("Finding its icon");
+            self.find_icon(app, &media, dir);
+        }
         Ok(Kept {
             folder,
             media,

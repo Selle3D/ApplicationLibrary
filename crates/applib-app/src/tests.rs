@@ -63,6 +63,9 @@ impl Source for Fake {
             }),
         )
     }
+    fn icon(&self, _: &Path) -> Option<Vec<u8>> {
+        Some(b"<svg/>".to_vec())
+    }
     fn download(&self, o: &Order<'_>) -> applib_sources::Result<Fetched> {
         let version = match &o.wish.version {
             Some(v) => v.clone(),
@@ -136,6 +139,23 @@ fn a_newer_version_is_found_downloaded_and_the_old_one_kept() {
     assert_eq!(held, ["2", "1"]);
     assert!(p.download(app, variant, None, QUIET).unwrap().already);
     assert_eq!(p.verify(QUIET).unwrap(), (2, vec![]));
+}
+
+#[test]
+fn icons_are_kept_and_found_later_for_those_without() {
+    let (_t, p) = program(vec![Fake::new(SourceKind::Winget, &[("A.a", &["1"])])]);
+    p.add(SourceKind::Winget, "A.a", &Wish::default(), QUIET)
+        .unwrap();
+    let icons = p.icons(&[]).unwrap();
+    assert_eq!(icons["winget/a.a"], "data:image/svg+xml;base64,PHN2Zy8+");
+    assert!(p.icons(&["winget/a.a".into()]).unwrap().is_empty());
+    std::fs::remove_dir_all(p.library.root().join(".applib/icons")).unwrap();
+    assert!(p.icons(&[]).unwrap().is_empty());
+    p.scan(QUIET).unwrap();
+    assert_eq!(p.icons(&[]).unwrap(), icons);
+    let v = &p.view().unwrap().apps[0].variants[0];
+    assert_eq!(v.status, Status::UpToDate);
+    assert_eq!(v.released.as_deref(), Some("2026-11-07"));
 }
 
 #[test]
