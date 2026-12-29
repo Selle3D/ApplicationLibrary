@@ -476,7 +476,8 @@ fn rename(from: &Path, to: &Path) -> Result<PathBuf> {
 /// explanation by.
 fn failed(what: &str, out: &Output) -> Error {
     match out.code {
-        NOTHING_FOUND => Error::NotFound(what.to_string()),
+        // `--exact` minds the letter case.
+        NOTHING_FOUND => Error::NotFound(format!("{what} (upper and lower case matter)")),
         HASH_MISMATCH => Error::Other(format!(
             "the file the publisher offers for {what} is not the one its WinGet manifest describes (SHA-256 mismatch); it was not kept. This often passes once the manifest is updated"
         )),
