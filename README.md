@@ -44,6 +44,9 @@ one chosen.
 
 ## Sources
 
+**winget** downloads run one at a time for each user, also when the window and `applib` are used
+together: two winget downloads of the same version disturb each other.
+
 **winget** checks every installer's SHA-256 against its manifest. When a publisher replaces a file
 before the manifest is updated, the download is refused; try again later.
 

@@ -76,7 +76,10 @@ impl Library {
     pub fn open(root: &Path) -> Result<Library> {
         let header = root.join(DIR).join("library.json");
         let text = std::fs::read(&header).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
+            if !root.is_dir() {
+                // Windows says "not found" of a server that does not answer, too.
+                Error::Other(format!("{} cannot be reached", root.display()))
+            } else if e.kind() == std::io::ErrorKind::NotFound {
                 Error::Other(format!("{} is not a library", root.display()))
             } else {
                 io(&header)(e)
@@ -651,6 +654,14 @@ mod tests {
             std::fs::read_to_string(at.join("mine.txt")).unwrap(),
             "mine"
         );
+    }
+
+    #[test]
+    fn a_folder_that_is_missing_is_not_called_the_wrong_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let says = |p: &Path| Library::open(p).err().unwrap().to_string();
+        assert!(says(dir.path()).ends_with("is not a library"));
+        assert!(says(&dir.path().join("gone")).ends_with("cannot be reached"));
     }
 
     #[test]

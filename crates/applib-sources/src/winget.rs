@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use applib_types::{Arch, Hit, Kind, Role, Scope, SourceKind, Variant};
 
@@ -30,6 +31,11 @@ const HASH_MISMATCH: u32 = 0x8A15_0011;
 /// `APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND`
 const NOTHING_FOUND: u32 = 0x8A15_0014;
 
+/// `APPINSTALLER_CLI_ERROR_INTERNAL_ERROR`: also what winget ends with, at once and without
+/// a word, when several of them start at the same moment.
+const INTERNAL: u32 = 0x8A15_0001;
+const TRIES: u32 = 4;
+
 /// The most dependencies followed for one application.
 const MOST_DEPENDENCIES: usize = 30;
 
@@ -50,6 +56,10 @@ impl Runner for Exe {
         let exe = std::env::var_os("LOCALAPPDATA")
             .and_then(|local| winget_in(Path::new(&local)))
             .ok_or_else(|| Error::Other(missing.into()))?;
+        // Held until winget is done.
+        let _turn = (args.first() == Some(&"download"))
+            .then(download_turn)
+            .transpose()?;
         let mut cmd = Command::new(exe);
         #[cfg(windows)]
         {
@@ -70,6 +80,29 @@ impl Runner for Exe {
             text: text.trim_end().to_string(),
         })
     }
+}
+
+/// Waits until no other download by winget runs for this user, in this program or another
+/// of its processes. winget keeps what it downloads in one folder for all its processes:
+/// two that fetch the same version take each other's file, or wait a minute for it.
+/// Windows lets go of the lock when a process ends, however it ends.
+fn download_turn() -> Result<std::fs::File> {
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("ApplicationLibrary");
+    std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+    lock(&dir.join("winget.lock"))
+}
+
+fn lock(path: &Path) -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(io(path))?;
+    file.lock().map_err(io(path))?;
+    Ok(file)
 }
 
 /// The text as a console shows it: each line as it stood after its last carriage return,
@@ -173,7 +206,22 @@ impl<R: Runner> Winget<R> {
             &["--accept-source-agreements", "--disable-interactivity"],
         ]
         .concat();
-        self.0.run(&all)
+        self.patiently(&all)
+    }
+
+    /// Runs winget again when it failed to start properly.
+    fn patiently(&self, args: &[&str]) -> Result<Output> {
+        let mut tries = 1;
+        loop {
+            let out = self.0.run(args)?;
+            if out.code != INTERNAL || tries == TRIES {
+                return Ok(out);
+            }
+            // Uneven, so that those that met do not meet again.
+            let uneven = std::process::id() % 7 * 40;
+            std::thread::sleep(Duration::from_millis(u64::from(150 * tries + uneven)));
+            tries += 1;
+        }
     }
 
     /// Downloads one package into `dir`, asked for in each way of `asks` until one fits.
@@ -295,7 +343,7 @@ impl<R: Runner> Source for Winget<R> {
     }
 
     fn refresh(&self) -> Result<()> {
-        let out = self.0.run(&[
+        let out = self.patiently(&[
             "source",
             "update",
             "--name",
@@ -867,6 +915,46 @@ ManifestType: merged
             ..pinned
         };
         assert!(get(&fake("inno"), &Wish::default(), Some(&exe)).1.is_ok());
+    }
+
+    /// Fails to start the first times.
+    struct Shaky(Mutex<u32>);
+
+    impl Runner for Shaky {
+        fn run(&self, _: &[&str]) -> Result<Output> {
+            let mut left = self.0.lock().unwrap();
+            let code = if *left > 0 { INTERNAL } else { 0 };
+            *left = left.saturating_sub(1);
+            Ok(Output {
+                code,
+                text: "Version\n-------\n1.0".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn winget_that_fails_to_start_is_started_again() {
+        assert_eq!(
+            Winget(Shaky(Mutex::new(2))).versions("a.b").unwrap(),
+            ["1.0"]
+        );
+        assert!(Winget(Shaky(Mutex::new(99))).versions("a.b").is_err());
+    }
+
+    #[test]
+    fn downloads_wait_their_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("winget.lock");
+        let running = Mutex::new(());
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    let _turn = lock(&path).unwrap();
+                    let _alone = running.try_lock().expect("one at a time");
+                    std::thread::sleep(Duration::from_millis(20));
+                });
+            }
+        });
     }
 
     #[test]
