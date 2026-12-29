@@ -29,7 +29,7 @@ pub fn Updates() -> impl IntoView {
     let c = ctx();
     // Everything is ticked until it is unticked.
     let off = RwSignal::new(HashSet::<String>::new());
-    let working = RwSignal::new(false);
+    let working = c.updating;
     let items = move || -> Vec<Item> {
         c.library()
             .map(|l| l.apps)
@@ -86,15 +86,20 @@ pub fn Updates() -> impl IntoView {
                     failed += 1;
                 }
             }
-            working.try_set(false);
+            working.set(false);
             if failed == 0 {
                 c.say(format!("Downloaded {done}. They are in the library."));
             } else {
-                c.fail(format!("Downloaded {done}, and {failed} failed. The list says why."));
+                c.fail(format!(
+                    "Downloaded {done}, and {failed} failed. The list says why."
+                ));
             }
         });
     };
-    let scanned = move || c.library().and_then(|l| Some((l.scanned_at?, l.scanned_by?)));
+    let scanned = move || {
+        c.library()
+            .and_then(|l| Some((l.scanned_at?, l.scanned_by?)))
+    };
     view! {
         <section class="page">
             <h1>"Updates"</h1>

@@ -271,7 +271,8 @@ fn Package(s: Selected, has: bool) -> impl IntoView {
                     ).await;
                     busy.set(false);
                     match r {
-                        Ok(t) => c.say(t),
+                        // The rest tells where each value came from; adtwrap shows that itself.
+                        Ok(t) => c.say(format!("adtwrap: {}", t.lines().next().unwrap_or("done"))),
                         Err(e) => c.fail(e),
                     }
                 });
@@ -293,7 +294,8 @@ fn Other(source: SourceKind, id: String, v: VariantView) -> impl IntoView {
     let load = move |_| {
         let (id, held) = (id1.clone(), held.clone());
         spawn_local(async move {
-            match api::call::<Vec<String>>("versions", json!({ "source": source, "id": id })).await {
+            match api::call::<Vec<String>>("versions", json!({ "source": source, "id": id })).await
+            {
                 Ok(mut all) => {
                     all.retain(|v| !held.contains(v));
                     pick.set(all.first().cloned().unwrap_or_default());
@@ -345,7 +347,9 @@ fn Remove(source: SourceKind, id: String, name: String) -> impl IntoView {
             match r {
                 Ok(()) => {
                     c.selected.set(None);
-                    c.say(format!("{name} is no longer in the library. Its files are still in the folder."));
+                    c.say(format!(
+                        "{name} is no longer in the library. Its files are still in the folder."
+                    ));
                     c.reload().await;
                 }
                 Err(e) => c.fail(e),

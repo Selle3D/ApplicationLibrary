@@ -267,7 +267,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Verify => {
             let (count, problems) = open()?.verify(&say)?;
             tell(&problems);
-            println!("{count} versions checked, {} problems", problems.len());
+            println!(
+                "{count} versions checked; problems found: {}",
+                problems.len()
+            );
             return Ok(ExitCode::from(u8::from(!problems.is_empty())));
         }
         Cmd::Adtwrap {

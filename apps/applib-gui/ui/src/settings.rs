@@ -34,9 +34,14 @@ pub fn SettingsPage() -> impl IntoView {
             match r {
                 Ok((n, p)) => {
                     if p.is_empty() {
-                        c.say(format!("Checked {n} versions. Every file is as it was downloaded."));
+                        c.say(format!(
+                            "Checked {n} versions. Every file is as it was downloaded."
+                        ));
                     } else {
-                        c.fail(format!("Checked {n} versions and found {} problems.", p.len()));
+                        c.fail(format!(
+                            "Checked {n} versions. Problems found: {}. To mend a version, delete its folder and download it again.",
+                            p.len()
+                        ));
                     }
                     problems.try_set(p);
                 }

@@ -47,6 +47,8 @@ pub struct Ctx {
     pub failed: RwSignal<HashMap<String, String>>,
     pub notice: RwSignal<Option<Notice>>,
     pub selected: RwSignal<Option<Selected>>,
+    /// The ticked updates are being downloaded, whichever page is open.
+    pub updating: RwSignal<bool>,
 }
 
 pub const SCAN: &str = "scan";
@@ -62,10 +64,20 @@ impl Ctx {
     }
 
     pub fn say(self, text: impl Into<String>) {
-        self.notice.set(Some(Notice {
+        let n = Notice {
             text: text.into(),
             bad: false,
-        }));
+        };
+        self.notice.set(Some(n.clone()));
+        // Good news goes away by itself; an error stays until it is dismissed.
+        set_timeout(
+            move || {
+                if self.notice.with_untracked(|now| now.as_ref() == Some(&n)) {
+                    self.notice.set(None);
+                }
+            },
+            std::time::Duration::from_secs(7),
+        );
     }
 
     pub fn fail(self, text: impl Into<String>) {
@@ -178,8 +190,10 @@ pub fn size(bytes: u64) -> String {
         format!("{:.1} GB", mb / 1024.0)
     } else if mb >= 10.0 {
         format!("{mb:.0} MB")
-    } else {
+    } else if mb >= 1.0 {
         format!("{mb:.1} MB")
+    } else {
+        format!("{} kB", bytes.div_ceil(1024))
     }
 }
 
@@ -209,6 +223,7 @@ fn App() -> impl IntoView {
         failed: RwSignal::default(),
         notice: RwSignal::new(None),
         selected: RwSignal::new(None),
+        updating: RwSignal::new(false),
     };
     provide_context(c);
     spawn_local(async move {

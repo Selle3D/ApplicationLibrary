@@ -1,0 +1,85 @@
+# Application Library
+
+A Windows desktop app (and command line) that downloads installers from winget and Chocolatey
+into a library on a shared folder, and scans for newer versions. Nothing is installed on the
+computer: the files are kept for packaging and deployment.
+
+## Quick start
+
+Install the MSI, start *Application Library* and choose a folder. Several people can use the
+same folder on a file share. Or from the command line:
+
+```powershell
+applib init \\server\share\Library
+applib search 7zip
+applib add 7zip.7zip --arch x64 --type msi
+applib add zoom --source choco
+applib scan
+applib download --all-updates
+applib list
+applib verify
+```
+
+`applib scan` ends with 0 when nothing is new, 10 when there are updates, and 1 when an
+application could not be scanned, so it can run in the Task Scheduler. Run it as a user account
+that has winget; the SYSTEM account does not. `--library <folder>` uses another library than the
+one chosen.
+
+## The library
+
+```text
+<library>\Igor Pavlov\7-Zip\26.06\winget-x64-msi-machine\
+    7z2606-x64.msi
+    manifest.yaml      winget's own manifest
+    media.json         where the files came from, their SHA-256, who downloaded them and when
+    Dependencies\      what the application needs to be installed first
+<library>\.applib\     what is kept up to date, and the last scan
+```
+
+- Older versions stay. A scan only tells; you choose what is downloaded.
+- A variant (source, architecture, type, scope) stays the same. If a new version is not out as
+  the MSI you keep, the scan says so and never takes an EXE instead.
+- A version's folder appears whole or not at all, also when two people download it at once.
+- To mend a damaged version, delete its folder and download it again.
+
+## Sources
+
+**winget** checks every installer's SHA-256 against its manifest. When a publisher replaces a file
+before the manifest is updated, the download is refused; try again later.
+
+**Chocolatey** need not be installed. The package, its dependencies and the installers its script
+names are downloaded; the script is read and never run. An installer is kept only when the script
+states an https address and a SHA-256 or SHA-512 that matches. Otherwise the version is marked
+*Needs internet*, with the reason. The package's own script still points at the publisher's address,
+so `choco install` does not use the installer kept beside it. The community feed blocks a network
+that downloads more than about 20 packages a minute, so packages are fetched four seconds apart.
+
+**Microsoft Store** is not supported: `winget download` requires a Microsoft Entra ID sign-in for
+Store apps, even without the offline licence.
+
+## adtwrap
+
+*Settings > Integrations* can connect to [adtwrap](https://github.com/Selle3D/adtwrap), a separate
+program. It is off by default and nothing else depends on it. When it is on, a version gets the
+button *Create adtwrap package*, and `applib adtwrap <id>` does the same. The package goes to the
+company that is active in adtwrap.
+
+## Building
+
+Needs Rust, `cargo install tauri-cli trunk` and WebView2.
+
+```powershell
+cargo test --workspace
+.\tools\build.ps1        # the MSI, in apps\applib-gui\target\release\bundle\msi
+```
+
+| Folder | What |
+|---|---|
+| `crates/applib-types` | What the library is made of, shared with the window's front end |
+| `crates/applib-core` | The library on disk |
+| `crates/applib-sources` | winget and Chocolatey |
+| `crates/applib-app` | Add, download, scan, verify, adtwrap |
+| `crates/applib-cli` | `applib.exe` |
+| `apps/applib-gui` | The window (Tauri and Leptos) |
+
+The programs are not signed yet, so Smart App Control may block them. GPL-3.0.

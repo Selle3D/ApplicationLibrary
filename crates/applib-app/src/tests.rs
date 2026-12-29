@@ -3,13 +3,14 @@ use applib_sources::{Error as SourceError, FetchedFile};
 use applib_types::{Arch, Kind, Role, Scope};
 use std::sync::Mutex;
 
+type Listed = Vec<(&'static str, Vec<&'static str>)>;
 type Answer = applib_sources::Result<Vec<String>>;
 
 /// A source whose applications and versions the test decides.
 #[derive(Clone)]
 struct Fake {
     kind: SourceKind,
-    versions: std::sync::Arc<Mutex<Vec<(&'static str, Vec<&'static str>)>>>,
+    versions: std::sync::Arc<Mutex<Listed>>,
     /// The kind of installer there is.
     offers: std::sync::Arc<Mutex<Kind>>,
     asked: std::sync::Arc<Mutex<Vec<String>>>,
