@@ -1,0 +1,26 @@
+[package]
+name = "applib-sources"
+description = "Where installers come from: winget and Chocolatey."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+applib-types.workspace = true
+base64.workspace = true
+roxmltree.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target."cfg(windows)".dependencies]
+windows.workspace = true

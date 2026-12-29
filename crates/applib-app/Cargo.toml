@@ -1,0 +1,20 @@
+[package]
+name = "applib-app"
+description = "What the command line and the window do: add, download, scan, verify."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+applib-types.workspace = true
+applib-core.workspace = true
+applib-sources.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true

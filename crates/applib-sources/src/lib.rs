@@ -1,0 +1,102 @@
+//! Where installers come from. Each source answers the same questions, so that the rest of
+//! the program does not know one from another: what is there, which versions, and give me
+//! the files of this one.
+
+pub mod choco;
+mod net;
+mod script;
+pub mod winget;
+
+use std::path::{Path, PathBuf};
+
+use applib_types::{Hit, Role, SourceKind, Variant, Wish};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0} was not found in the source")]
+    NotFound(String),
+    /// The version is there, but not the installer asked for.
+    #[error("{0}")]
+    NoVariant(String),
+    #[error(
+        "the Chocolatey community feed is limiting this network for now; wait an hour before trying again"
+    )]
+    RateLimited,
+    #[error("{path}: {source}", path = path.display())]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{0}")]
+    Other(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Error + use<> {
+    let path = path.to_path_buf();
+    move |source| Error::Io { path, source }
+}
+
+/// What to download.
+pub struct Order<'a> {
+    pub id: &'a str,
+    pub wish: &'a Wish,
+    /// The variant kept so far: only that one will do, and the wish's own choices of
+    /// architecture, kind, scope and language do not count.
+    pub pinned: Option<&'a Variant>,
+    /// An empty folder of its own.
+    pub dir: &'a Path,
+    /// Told what is being done, in a few words.
+    pub say: &'a (dyn Fn(&str) + Sync),
+}
+
+/// What was downloaded into the order's folder, every file checked by its source's checksum.
+#[derive(Debug)]
+pub struct Fetched {
+    pub name: String,
+    pub publisher: String,
+    pub version: String,
+    pub variant: Variant,
+    pub files: Vec<FetchedFile>,
+    pub needs_internet: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct FetchedFile {
+    /// In the order's folder, with `/` between folders.
+    pub path: String,
+    pub role: Role,
+    pub url: Option<String>,
+}
+
+pub trait Source: Send + Sync {
+    fn kind(&self) -> SourceKind;
+    /// How many questions it may be asked at once.
+    fn at_once(&self) -> usize;
+    /// Brings the source's own list up to date, before a scan.
+    fn refresh(&self) -> Result<()> {
+        Ok(())
+    }
+    fn search(&self, query: &str) -> Result<Vec<Hit>>;
+    /// The versions of an application, newest first.
+    fn versions(&self, id: &str) -> Result<Vec<String>>;
+    /// Whether `version` comes as `variant`.
+    fn offers(&self, id: &str, version: &str, variant: &Variant) -> Result<bool>;
+    fn download(&self, order: &Order<'_>) -> Result<Fetched>;
+}
+
+/// The file name a URL ends in, when it is a plain one with an extension among `exts`.
+pub(crate) fn name_in_url(url: &str, exts: &[&str]) -> Option<String> {
+    let path = url.split(['?', '#']).next()?;
+    let name = path.rsplit('/').next()?.trim();
+    let ext = Path::new(name)
+        .extension()?
+        .to_string_lossy()
+        .to_lowercase();
+    (exts.contains(&ext.as_str())
+        && applib_types::relpath::plain_name_problem(name).is_none()
+        && !name.contains('%'))
+    .then(|| name.to_string())
+}
