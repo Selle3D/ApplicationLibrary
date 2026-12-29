@@ -69,6 +69,12 @@ impl Ctx {
         self.state.with(|s| s.as_ref()?.library.clone())
     }
 
+    /// The sources a search asks.
+    pub fn searched(self) -> Vec<SourceKind> {
+        self.state
+            .with(|s| s.as_ref().map_or_else(Vec::new, |s| s.settings.searched()))
+    }
+
     /// Opens the application's page.
     pub fn show(self, source: SourceKind, id: &str) {
         self.selected.set(Some(Selected {

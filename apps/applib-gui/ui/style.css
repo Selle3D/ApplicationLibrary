@@ -115,7 +115,8 @@ aside { width: 340px; flex: none; overflow: auto; background: var(--surface); bo
 .hit .number, .hit .from { text-align: right; }
 .hit .have { color: var(--accent); }
 .field { display: grid; gap: 3px; margin-top: 12px; }
-.page > .theme { max-width: 220px; margin-top: 0; }
+.page > .pick { margin-top: 0; }
+.pick select { max-width: 240px; }
 aside .check { margin: 16px 0; }
 
 .page { overflow: auto; padding: 24px 20px 96px; }

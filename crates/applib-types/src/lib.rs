@@ -435,7 +435,17 @@ pub struct Wish {
 pub struct Settings {
     pub library: Option<String>,
     pub theme: Theme,
+    /// The only source the window searches; every one without it.
+    pub search_only: Option<SourceKind>,
     pub adtwrap: Adtwrap,
+}
+
+impl Settings {
+    /// The sources the window searches.
+    pub fn searched(&self) -> Vec<SourceKind> {
+        self.search_only
+            .map_or_else(|| SourceKind::ALL.to_vec(), |s| vec![s])
+    }
 }
 
 /// The optional connection to adtwrap, off unless the user turns it on.
@@ -469,6 +479,14 @@ pub fn status(versions: &[String], held: &[String]) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_from_before_a_choice_search_everywhere() {
+        let s: Settings = serde_json::from_str(r#"{"library":"C:/L"}"#).unwrap();
+        assert_eq!(s.searched(), SourceKind::ALL);
+        let s: Settings = serde_json::from_str(r#"{"search_only":"choco"}"#).unwrap();
+        assert_eq!(s.searched(), [SourceKind::Choco]);
+    }
 
     fn v(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

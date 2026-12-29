@@ -145,6 +145,17 @@ pub async fn set_theme(app: AppHandle, theme: Theme) -> R<()> {
     .await
 }
 
+/// The only source to search, or every one.
+#[tauri::command]
+pub async fn set_search(only: Option<SourceKind>) -> R<()> {
+    blocking(move || {
+        let mut s = settings::load().map_err(text)?;
+        s.search_only = only;
+        settings::save(&s).map_err(text)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn search(source: SourceKind, query: String) -> R<Vec<Hit>> {
     blocking(move || applib_app::search(source, &query).map_err(text)).await

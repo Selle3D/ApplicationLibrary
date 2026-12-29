@@ -1,4 +1,4 @@
-use applib_types::Theme;
+use applib_types::{SourceKind, Theme};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -68,6 +68,18 @@ pub fn SettingsPage() -> impl IntoView {
             c.reload().await;
         });
     };
+    let look_in = move |source: String| {
+        let only = SourceKind::ALL.iter().find(|s| s.to_string() == source);
+        spawn_local(async move {
+            let r: Result<(), String> = api::call("set_search", json!({ "only": only })).await;
+            match r {
+                // What was found before was found elsewhere.
+                Ok(()) => c.find.forget(),
+                Err(e) => c.fail(e),
+            }
+            c.reload().await;
+        });
+    };
     let choose = move |_| {
         spawn_local(async move {
             match api::call::<bool>("choose_adtwrap", json!({})).await {
@@ -90,8 +102,20 @@ pub fn SettingsPage() -> impl IntoView {
             </div>
             {move || problems.get().into_iter().map(|p| view! { <p class="bad">{p}</p> }).collect_view()}
 
+            <h2>"Search"</h2>
+            <label class="field pick">
+                <span class="hush">"Find applications in"</span>
+                <select on:change=move |e| look_in(event_target_value(&e))>
+                    <option value="" selected=move || set().search_only.is_none()>"winget and Chocolatey"</option>
+                    {SourceKind::ALL.iter().map(|&s| view! {
+                        <option value=s.to_string() selected=move || set().search_only == Some(s)>{format!("Only {}", s.label())}</option>
+                    }).collect_view()}
+                </select>
+                <small class="hush">"A scan still looks for newer versions of everything in the library."</small>
+            </label>
+
             <h2>"Appearance"</h2>
-            <label class="field theme">
+            <label class="field pick">
                 <span class="hush">"Theme"</span>
                 <select on:change=move |e| paint(event_target_value(&e))>
                     {[(Theme::System, "System"), (Theme::Light, "Light"), (Theme::Dark, "Dark")].map(|(t, name)| view! {

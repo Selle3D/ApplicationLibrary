@@ -93,7 +93,13 @@ impl Find {
         }
     }
 
-    /// Asks both sources, and shows what each finds as it answers.
+    /// Makes the next search ask anew, whatever it is for.
+    pub fn forget(self) {
+        self.turn.update(|t| *t += 1);
+        self.asked.set(String::new());
+    }
+
+    /// Asks the sources chosen in the settings, and shows what each finds as it answers.
     fn search(self, c: Ctx) {
         let q = self.query.get_untracked().trim().to_string();
         if q.is_empty() {
@@ -102,7 +108,7 @@ impl Find {
         self.open.set(true);
         // The same again only opens the results, unless a source failed.
         let same = self.asked.get_untracked() == q;
-        let again = SourceKind::ALL.iter().copied().filter(|s| {
+        let again = untrack(|| c.searched()).into_iter().filter(|s| {
             !same
                 || self
                     .answer(*s)
@@ -186,7 +192,7 @@ pub fn Results() -> impl IntoView {
     };
     let shown = Memo::new(move |_| {
         let mut all = Vec::new();
-        for &s in SourceKind::ALL {
+        for s in c.searched() {
             if f.only.get().is_none_or(|o| o == s) {
                 f.answer(s).with(|a| {
                     if let Some(Ok(hits)) = a {
@@ -197,10 +203,10 @@ pub fn Results() -> impl IntoView {
         }
         ranked(all, &f.asked.get())
     });
-    let waiting = move || SourceKind::ALL.iter().any(|&s| found(s).is_none());
+    let waiting = move || c.searched().into_iter().any(|s| found(s).is_none());
     let choice = move |source: Option<SourceKind>| {
         let count = move || {
-            let all = source.map_or_else(|| SourceKind::ALL.to_vec(), |s| vec![s]);
+            let all = source.map_or_else(|| c.searched(), |s| vec![s]);
             let counts: Vec<_> = all.into_iter().map(found).collect();
             if counts.iter().all(Option::is_none) {
                 "…".to_string()
@@ -219,16 +225,21 @@ pub fn Results() -> impl IntoView {
         <div class="shade" on:click=move |_| f.open.set(false)></div>
         <section class="results" aria-label="Search results">
             <div class="bar">
-                <h2>{move || format!("Results for “{}”", f.asked.get())}</h2>
-                <div class="seg" role="group" aria-label="Source">
-                    {choice(None)}
-                    {SourceKind::ALL.iter().map(|&s| choice(Some(s))).collect_view()}
-                </div>
+                <h2>{move || match c.searched()[..] {
+                    [one] => format!("Results for “{}” in {}", f.asked.get(), one.label()),
+                    _ => format!("Results for “{}”", f.asked.get()),
+                }}</h2>
+                <Show when=move || { c.searched().len() > 1 }>
+                    <div class="seg" role="group" aria-label="Source">
+                        {choice(None)}
+                        {c.searched().into_iter().map(|s| choice(Some(s))).collect_view()}
+                    </div>
+                </Show>
                 <button class="plain" title="Esc" on:click=move |_| f.open.set(false)>"Close"</button>
             </div>
             <div class="split">
                 <div class="hits">
-                    {SourceKind::ALL.iter().map(|&s| move || f.answer(s).with(|a| match a {
+                    {move || c.searched().into_iter().map(|s| move || f.answer(s).with(|a| match a {
                         None => Some(view! { <p class="hush note">{format!("Searching {}…", s.label())}</p> }.into_any()),
                         Some(Err(e)) => Some(view! { <p class="bad note">{format!("{}: {e}", s.label())}</p> }.into_any()),
                         Some(Ok(_)) => None,

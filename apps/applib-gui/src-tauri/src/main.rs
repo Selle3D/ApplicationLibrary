@@ -38,6 +38,7 @@ fn main() {
             commands::choose_adtwrap,
             commands::set_adtwrap,
             commands::set_theme,
+            commands::set_search,
             commands::search,
             commands::versions,
             commands::add,
