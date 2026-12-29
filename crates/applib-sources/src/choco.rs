@@ -14,7 +14,9 @@ use base64::Engine;
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::script::{self, Download};
-use crate::{Error, Fetched, FetchedFile, Order, Result, Source, io, name_in_url, net};
+use crate::{
+    Error, Fetched, FetchedFile, Offer, Order, Result, Source, date, io, name_in_url, net,
+};
 
 const FEED: &str = "https://community.chocolatey.org/api/v2/";
 /// The feed blocks a network for an hour beyond about 20 packages a minute.
@@ -102,6 +104,7 @@ struct Entry {
     algorithm: String,
     /// A pre-release, or one its maintainer took off the list.
     hidden: bool,
+    published: Option<String>,
 }
 
 impl<W: Web> Choco<W> {
@@ -280,9 +283,10 @@ impl<W: Web> Source for Choco<W> {
         Ok(self.listed(id)?.into_iter().map(|e| e.version).collect())
     }
 
-    /// A package has one form only.
-    fn offers(&self, _: &str, _: &str, _: &Variant) -> Result<bool> {
-        Ok(true)
+    /// A package has one form only. That its date cannot be read is no reason to hide it.
+    fn offers(&self, id: &str, version: &str, _: &Variant) -> Result<Option<Offer>> {
+        let released = self.exact(id, version).ok().and_then(|e| e.published);
+        Ok(Some(Offer { released }))
     }
 
     fn download(&self, order: &Order<'_>) -> Result<Fetched> {
@@ -404,6 +408,7 @@ fn parse(xml: &str) -> Result<Vec<Entry>> {
             hash: text("PackageHash"),
             algorithm: text("PackageHashAlgorithm"),
             hidden: text("IsPrerelease") == "true" || text("Published").starts_with("1900"),
+            published: date(&text("Published")),
             id,
         });
     }

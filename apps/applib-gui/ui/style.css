@@ -95,12 +95,28 @@ aside .check { margin: 16px 0; }
 .page > .actions, .page > button { margin-top: 12px; }
 .check small { display: block; }
 .path { font-family: Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
-.updates { list-style: none; padding: 0; margin-top: 16px; border-top: 1px solid var(--line); }
-.updates li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.updates .check { flex: 1 1 260px; }
+.page.wide > * { max-width: none; }
+.actions input[type="search"] { width: min(300px, 100%); }
+.table { overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 9px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: color-mix(in srgb, var(--petrol) 7%, transparent); }
+th { font-family: var(--din); font-weight: 400; color: var(--hush); white-space: nowrap; vertical-align: middle; }
+th button { border: 0; background: none; padding: 0; min-height: 0; }
+th button:hover, th[aria-sort$="ending"] { color: var(--petrol); }
+th button span { display: inline-block; width: 14px; margin-left: 4px; font-size: 9px; }
+td { white-space: nowrap; }
+td b { font-size: 15px; }
+td small { display: block; }
+td:has(> b), td.bad, td.id { white-space: normal; overflow-wrap: anywhere; }
+td:has(> b) { min-width: 170px; }
+td.id { min-width: 130px; }
+.tick { width: 40px; padding-right: 0; }
+.tick input { display: block; margin-top: 2px; }
 .number { font-size: 15px; }
 .number.new { background: var(--label); color: var(--on-label); padding: 1px 8px; border-radius: 3px; }
-.told { flex: 1 1 200px; }
+.told { color: var(--petrol); }
 
 .warn { border-left: 4px solid var(--rust); background: var(--paper); padding: 10px 14px; margin-bottom: 14px; overflow-wrap: anywhere; }
 .welcome { margin: auto; max-width: 480px; padding: 32px; display: grid; gap: 14px; justify-items: start; }

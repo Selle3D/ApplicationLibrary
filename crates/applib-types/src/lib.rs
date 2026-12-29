@@ -219,6 +219,9 @@ pub struct Found {
     /// The newest version, when the source gave one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<String>,
+    /// When the newest version came out, as `2026-11-07`, when the source says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released: Option<String>,
     pub status: Status,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -267,6 +270,7 @@ pub struct VariantView {
     /// The versions kept, newest first.
     pub held: Vec<Held>,
     pub latest: Option<String>,
+    pub released: Option<String>,
     pub status: Status,
     pub reason: Option<String>,
 }

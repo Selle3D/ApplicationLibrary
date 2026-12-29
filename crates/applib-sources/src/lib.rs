@@ -71,6 +71,27 @@ pub struct FetchedFile {
     pub url: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Offer {
+    /// The day it came out, as `2026-11-07`, when the source says.
+    pub released: Option<String>,
+}
+
+/// The date a text starts with.
+pub(crate) fn date(s: &str) -> Option<String> {
+    let d = s.trim().get(..10)?;
+    d.bytes()
+        .enumerate()
+        .all(|(i, b)| {
+            if matches!(i, 4 | 7) {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+        .then(|| d.to_string())
+}
+
 pub trait Source: Send + Sync {
     fn kind(&self) -> SourceKind;
     /// How many questions it may be asked at once.
@@ -82,8 +103,8 @@ pub trait Source: Send + Sync {
     fn search(&self, query: &str) -> Result<Vec<Hit>>;
     /// The versions of an application, newest first.
     fn versions(&self, id: &str) -> Result<Vec<String>>;
-    /// Whether `version` comes as `variant`.
-    fn offers(&self, id: &str, version: &str, variant: &Variant) -> Result<bool>;
+    /// What is known of `version` as `variant`; nothing when it does not come as that.
+    fn offers(&self, id: &str, version: &str, variant: &Variant) -> Result<Option<Offer>>;
     fn download(&self, order: &Order<'_>) -> Result<Fetched>;
 }
 

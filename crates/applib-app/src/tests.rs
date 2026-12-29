@@ -1,5 +1,5 @@
 use super::*;
-use applib_sources::{Error as SourceError, FetchedFile};
+use applib_sources::{Error as SourceError, FetchedFile, Offer};
 use applib_types::{Arch, Kind, Role, Scope};
 use std::sync::Mutex;
 
@@ -56,8 +56,12 @@ impl Source for Fake {
             _ => Ok(v.iter().map(|s| s.to_string()).collect()),
         }
     }
-    fn offers(&self, _: &str, _: &str, v: &Variant) -> applib_sources::Result<bool> {
-        Ok(v.kind == Some(*self.offers.lock().unwrap()))
+    fn offers(&self, _: &str, _: &str, v: &Variant) -> applib_sources::Result<Option<Offer>> {
+        Ok(
+            (v.kind == Some(*self.offers.lock().unwrap())).then(|| Offer {
+                released: Some("2026-11-07".into()),
+            }),
+        )
     }
     fn download(&self, o: &Order<'_>) -> applib_sources::Result<Fetched> {
         let version = match &o.wish.version {
@@ -117,6 +121,8 @@ fn a_newer_version_is_found_downloaded_and_the_old_one_kept() {
         Status::Unknown
     );
     p.scan(QUIET).unwrap();
+    let seen = p.view().unwrap().apps[0].variants[0].released.clone();
+    assert_eq!(seen.as_deref(), Some("2026-11-07"));
     let updates = p.updates().unwrap();
     assert_eq!(updates.len(), 1);
     let (app, variant, latest) = &updates[0];

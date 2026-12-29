@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use applib_types::{Arch, Hit, Kind, Role, Scope, SourceKind, Variant};
 
-use crate::{Error, Fetched, FetchedFile, Order, Result, Source, io, name_in_url};
+use crate::{Error, Fetched, FetchedFile, Offer, Order, Result, Source, date, io, name_in_url};
 
 /// Runs winget; tests answer in its place.
 pub trait Runner: Send + Sync {
@@ -388,7 +388,7 @@ impl<R: Runner> Source for Winget<R> {
             .collect())
     }
 
-    fn offers(&self, id: &str, version: &str, variant: &Variant) -> Result<bool> {
+    fn offers(&self, id: &str, version: &str, variant: &Variant) -> Result<Option<Offer>> {
         let (id, version) = (check_id(id)?, check_version(version)?);
         for ask in Ask::pinned(variant) {
             let mut args = vec!["show", "--id", id, "--exact", "--source", "winget"];
@@ -400,11 +400,11 @@ impl<R: Runner> Source for Winget<R> {
             }
             // winget ends well either way, and words it in the user's language; only an
             // installer that fits has a SHA-256.
-            if has_sha256(&out.text) {
-                return Ok(true);
+            if let Some(offer) = offer(&out.text) {
+                return Ok(Some(offer));
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     fn download(&self, order: &Order<'_>) -> Result<Fetched> {
@@ -547,9 +547,19 @@ fn dashes(l: &str) -> bool {
     l.len() > 2 && l.chars().all(|c| c == '-')
 }
 
-fn has_sha256(text: &str) -> bool {
-    text.split_whitespace()
-        .any(|w| w.len() == 64 && w.chars().all(|c| c.is_ascii_hexdigit()))
+fn offer(text: &str) -> Option<Offer> {
+    let sha256 = |l: &str| {
+        l.split_whitespace()
+            .any(|w| w.len() == 64 && w.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    let mut rest = text.lines().skip_while(|l| !sha256(l));
+    rest.next()?;
+    // The release date follows it. Its name is in the user's language; the date is not.
+    let released = rest.find_map(|l| {
+        let (_, value) = l.split_once(": ")?;
+        (value.trim().len() == 10).then(|| date(value))?
+    });
+    Some(Offer { released })
 }
 
 /// The table `winget search` prints: the line before the dashes names the columns, which
@@ -806,7 +816,7 @@ ManifestType: merged
                 && value("--scope").is_none_or(|s| s == "machine");
             if args[0] == "show" {
                 return ok(if fits {
-                    "Installer:\n  Installer SHA256: 6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f"
+                    "Installer:\n  Installer SHA256: 6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f\n  Utgivningsdatum: 2026-11-07\n  Offline Distribution Supported: true"
                 } else {
                     "Installer:\n  No applicable installer found; see logs for more details."
                 });
@@ -905,9 +915,10 @@ ManifestType: merged
         let w = fake("nullsoft");
         let (_d, got) = get(&w, &Wish::default(), Some(&pinned));
         assert!(matches!(got, Err(Error::NoVariant(_))));
-        assert!(!w.offers("7zip.7zip", "26.06", &pinned).unwrap());
+        assert_eq!(w.offers("7zip.7zip", "26.06", &pinned).unwrap(), None);
         let w = fake("wix");
-        assert!(w.offers("7zip.7zip", "26.06", &pinned).unwrap());
+        let offer = w.offers("7zip.7zip", "26.06", &pinned).unwrap().unwrap();
+        assert_eq!(offer.released.as_deref(), Some("2026-11-07"));
         assert!(get(&w, &Wish::default(), Some(&pinned)).1.is_ok());
         // An EXE is an EXE whichever tool built it.
         let exe = Variant {

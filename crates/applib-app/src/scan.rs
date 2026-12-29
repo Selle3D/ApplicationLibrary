@@ -89,12 +89,12 @@ impl Program {
                     .map(|(_, m)| m.version.clone())
                     .collect();
                 let mut status = status(&versions, &held);
-                let mut reason = None;
+                let (mut reason, mut released) = (None, None);
                 if status == Status::Update {
                     // Never offer an MSI's update that is only out as an EXE.
                     match source.offers(&app.id, latest, variant) {
-                        Ok(true) => {}
-                        Ok(false) => {
+                        Ok(Some(offer)) => released = offer.released,
+                        Ok(None) => {
                             status = Status::Failed;
                             reason =
                                 Some(format!("{latest} is out, but not as {}", variant.label()));
@@ -110,6 +110,7 @@ impl Program {
                     id: app.id.clone(),
                     variant: variant.clone(),
                     latest: Some(latest.clone()),
+                    released,
                     status,
                     reason,
                 }
@@ -127,6 +128,7 @@ fn all(app: &App, status: Status, reason: Option<&str>) -> Vec<Found> {
             id: app.id.clone(),
             variant: variant.clone(),
             latest: None,
+            released: None,
             status,
             reason: reason.map(String::from),
         })

@@ -258,6 +258,7 @@ impl Program {
                     let (status, reason) = now(found, &held);
                     VariantView {
                         latest: found.and_then(|f| f.latest.clone()),
+                        released: found.and_then(|f| f.released.clone()),
                         status,
                         reason,
                         variant,
