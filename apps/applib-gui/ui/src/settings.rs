@@ -1,0 +1,91 @@
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde_json::json;
+
+use crate::{Ctx, Page, api, ctx};
+
+const VERIFY: &str = "verify";
+
+pub fn choose_library(c: Ctx) {
+    spawn_local(async move {
+        match api::call::<bool>("choose_library", json!({})).await {
+            Ok(true) => {
+                c.selected.set(None);
+                c.reload().await;
+                c.page.set(Page::Library);
+            }
+            Ok(false) => {}
+            Err(e) => c.fail(e),
+        }
+    });
+}
+
+#[component]
+pub fn SettingsPage() -> impl IntoView {
+    let c = ctx();
+    let set = move || c.state.get().map(|s| s.settings).unwrap_or_default();
+    let problems = RwSignal::new(Vec::<String>::new());
+    let verify = move |_| {
+        c.start(VERIFY, "Checking");
+        spawn_local(async move {
+            let r: Result<(usize, Vec<String>), String> =
+                api::call("verify", json!({ "job": VERIFY })).await;
+            c.end(VERIFY);
+            match r {
+                Ok((n, p)) => {
+                    if p.is_empty() {
+                        c.say(format!("Checked {n} versions. Every file is as it was downloaded."));
+                    } else {
+                        c.fail(format!("Checked {n} versions and found {} problems.", p.len()));
+                    }
+                    problems.try_set(p);
+                }
+                Err(e) => c.fail(e),
+            }
+        });
+    };
+    let turn = move |on: bool| {
+        spawn_local(async move {
+            let r: Result<(), String> = api::call("set_adtwrap", json!({ "enabled": on })).await;
+            if let Err(e) = r {
+                c.fail(e);
+            }
+            c.reload().await;
+        });
+    };
+    let choose = move |_| {
+        spawn_local(async move {
+            match api::call::<bool>("choose_adtwrap", json!({})).await {
+                Ok(_) => c.reload().await,
+                Err(e) => c.fail(e),
+            }
+        });
+    };
+    view! {
+        <section class="page">
+            <h1>"Settings"</h1>
+            <p class="hush">"These are yours alone. Others who use the library have their own."</p>
+
+            <h2>"Library folder"</h2>
+            <p class="path">{move || set().library.unwrap_or_else(|| "None chosen".into())}</p>
+            <div class="actions">
+                <button on:click=move |_| choose_library(c)>"Change folder"</button>
+                <button disabled=move || c.running(VERIFY) || c.library().is_none() on:click=verify>"Check all files"</button>
+                <span class="hush">{move || c.jobs.with(|j| j.get(VERIFY).cloned())}</span>
+            </div>
+            {move || problems.get().into_iter().map(|p| view! { <p class="bad">{p}</p> }).collect_view()}
+
+            <h2>"Integrations"</h2>
+            <label class="check">
+                <input type="checkbox" prop:checked=move || set().adtwrap.enabled
+                    on:change=move |e| turn(event_target_checked(&e))/>
+                <span><b>"adtwrap"</b>
+                    <small class="hush">"Make PSAppDeployToolkit packages from versions in the library"</small></span>
+            </label>
+            <Show when=move || set().adtwrap.enabled>
+                <p class="path">{move || set().adtwrap.exe.unwrap_or_else(|| "adtwrap.exe is not chosen yet".into())}</p>
+                <button on:click=choose>"Choose adtwrap.exe"</button>
+            </Show>
+        </section>
+    }
+}

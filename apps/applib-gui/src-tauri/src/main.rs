@@ -1,0 +1,47 @@
+//! The window: a thin layer over `applib-app`. The front end can only call the commands
+//! registered here.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+
+/// Whether the window may load `url`: only the app itself.
+fn stays_in_app(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" | "about" => true,
+        "http" | "https" => {
+            url.host_str() == Some("tauri.localhost")
+                || (cfg!(debug_assertions)
+                    && url.host_str() == Some("127.0.0.1")
+                    && url.port() == Some(1430))
+        }
+        _ => false,
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
+                .on_navigation(|_, url| stays_in_app(url))
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            commands::state,
+            commands::choose_library,
+            commands::choose_adtwrap,
+            commands::set_adtwrap,
+            commands::search,
+            commands::versions,
+            commands::add,
+            commands::download,
+            commands::scan,
+            commands::verify,
+            commands::untrack,
+            commands::open_folder,
+            commands::create_package,
+        ])
+        .run(tauri::generate_context!())
+        .expect("the window");
+}

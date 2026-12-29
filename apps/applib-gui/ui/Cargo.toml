@@ -1,0 +1,21 @@
+[package]
+name = "applib-ui"
+description = "The window's front end (Leptos, compiled to WebAssembly)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+applib-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+serde-wasm-bindgen = "0.6"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[lints]
+workspace = true

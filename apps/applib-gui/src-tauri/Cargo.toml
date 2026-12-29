@@ -1,0 +1,21 @@
+[package]
+name = "applib-gui"
+description = "The Application Library window."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+applib-types.workspace = true
+applib-app = { path = "../../../crates/applib-app" }
+applib-core = { path = "../../../crates/applib-core" }
+serde.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[lints]
+workspace = true

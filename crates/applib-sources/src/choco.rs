@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::io::Read;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use applib_types::relpath::plain_name_problem;
@@ -76,12 +76,17 @@ impl Web for Net {
 pub struct Choco<W = Net> {
     web: W,
     pause: Duration,
-    last: Mutex<Option<Instant>>,
+    last: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Choco {
     pub fn community() -> Choco {
-        Choco::with(Net, BETWEEN_PACKAGES)
+        // However many are made, the feed sees one program.
+        static LAST: LazyLock<Arc<Mutex<Option<Instant>>>> = LazyLock::new(Arc::default);
+        Choco {
+            last: LAST.clone(),
+            ..Choco::with(Net, BETWEEN_PACKAGES)
+        }
     }
 }
 
@@ -104,7 +109,7 @@ impl<W: Web> Choco<W> {
         Choco {
             web,
             pause,
-            last: Mutex::default(),
+            last: Arc::default(),
         }
     }
 

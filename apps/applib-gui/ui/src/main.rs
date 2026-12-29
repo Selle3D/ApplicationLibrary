@@ -1,0 +1,324 @@
+//! The window's front end. Built by Trunk to WebAssembly and loaded by Tauri; all file and
+//! network work happens in the backend's commands.
+
+mod add;
+mod api;
+mod library;
+mod settings;
+mod updates;
+
+use std::collections::HashMap;
+
+use applib_types::{LibraryView, SourceKind, Status, Variant};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde_json::json;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Library,
+    Add,
+    Updates,
+    Settings,
+}
+
+/// The version whose details are open.
+#[derive(Clone, PartialEq)]
+pub struct Selected {
+    pub source: SourceKind,
+    pub id: String,
+    pub folder: String,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Notice {
+    pub text: String,
+    pub bad: bool,
+}
+
+/// What every page shares.
+#[derive(Clone, Copy)]
+pub struct Ctx {
+    pub state: RwSignal<Option<api::State>>,
+    pub page: RwSignal<Page>,
+    /// What is running, by job, and how far it is.
+    pub jobs: RwSignal<HashMap<String, String>>,
+    /// Jobs that failed, and why, until they are tried again.
+    pub failed: RwSignal<HashMap<String, String>>,
+    pub notice: RwSignal<Option<Notice>>,
+    pub selected: RwSignal<Option<Selected>>,
+}
+
+pub const SCAN: &str = "scan";
+
+/// Names the download of one version.
+pub fn job(source: SourceKind, id: &str, variant: &Variant, version: &str) -> String {
+    format!("{source}/{id}/{}/{version}", variant.folder())
+}
+
+impl Ctx {
+    pub fn library(self) -> Option<LibraryView> {
+        self.state.with(|s| s.as_ref()?.library.clone())
+    }
+
+    pub fn say(self, text: impl Into<String>) {
+        self.notice.set(Some(Notice {
+            text: text.into(),
+            bad: false,
+        }));
+    }
+
+    pub fn fail(self, text: impl Into<String>) {
+        self.notice.set(Some(Notice {
+            text: text.into(),
+            bad: true,
+        }));
+    }
+
+    pub async fn reload(self) {
+        match api::call("state", json!({})).await {
+            Ok(s) => self.state.set(Some(s)),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn running(self, job: &str) -> bool {
+        self.jobs.with(|j| j.contains_key(job))
+    }
+
+    pub fn start(self, job: &str, text: &str) {
+        self.failed.update(|f| {
+            f.remove(job);
+        });
+        self.jobs.update(|j| {
+            j.insert(job.into(), text.into());
+        });
+    }
+
+    pub fn end(self, job: &str) {
+        self.jobs.update(|j| {
+            j.remove(job);
+        });
+    }
+
+    pub fn scan(self) {
+        if self.running(SCAN) {
+            return;
+        }
+        self.start(SCAN, "Scanning");
+        spawn_local(async move {
+            let r: Result<(), String> = api::call("scan", json!({ "job": SCAN })).await;
+            self.end(SCAN);
+            match r {
+                Ok(()) => {
+                    self.reload().await;
+                    match self.updates() {
+                        0 => self.say("Scan finished. No newer versions."),
+                        1 => self.say("Scan finished. 1 update available."),
+                        n => self.say(format!("Scan finished. {n} updates available.")),
+                    }
+                }
+                Err(e) => self.fail(e),
+            }
+        });
+    }
+
+    pub fn updates(self) -> usize {
+        self.library().map_or(0, |l| {
+            l.apps
+                .iter()
+                .flat_map(|a| &a.variants)
+                .filter(|v| v.status == Status::Update)
+                .count()
+        })
+    }
+
+    /// Downloads one version; true when it is in the library after.
+    pub async fn download(
+        self,
+        source: SourceKind,
+        id: &str,
+        variant: &Variant,
+        version: &str,
+    ) -> bool {
+        let job = job(source, id, variant, version);
+        if self.running(&job) {
+            return false;
+        }
+        self.start(&job, "Starting");
+        let r: Result<(), String> = api::call(
+            "download",
+            json!({ "job": job, "source": source, "id": id, "variant": variant, "version": version }),
+        )
+        .await;
+        self.end(&job);
+        match r {
+            Ok(()) => {
+                self.reload().await;
+                true
+            }
+            Err(e) => {
+                self.failed.update(|f| {
+                    f.insert(job, e);
+                });
+                false
+            }
+        }
+    }
+}
+
+pub fn ctx() -> Ctx {
+    expect_context()
+}
+
+pub fn size(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else if mb >= 10.0 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{mb:.1} MB")
+    }
+}
+
+/// A record's UTC time in the user's own time zone and format.
+pub fn when(utc: &str) -> String {
+    let d = js_sys::Date::new(&utc.into());
+    if d.get_time().is_nan() {
+        return utc.into();
+    }
+    String::from(d.to_locale_string("sv-SE", &wasm_bindgen::JsValue::UNDEFINED))
+        .chars()
+        .take(16)
+        .collect()
+}
+
+fn main() {
+    console_error_panic_hook::set_once();
+    leptos::mount::mount_to_body(App);
+}
+
+#[component]
+fn App() -> impl IntoView {
+    let c = Ctx {
+        state: RwSignal::new(None),
+        page: RwSignal::new(Page::Library),
+        jobs: RwSignal::default(),
+        failed: RwSignal::default(),
+        notice: RwSignal::new(None),
+        selected: RwSignal::new(None),
+    };
+    provide_context(c);
+    spawn_local(async move {
+        api::on_progress(move |job, text| {
+            // One that arrives after its job ended must not start it again.
+            c.jobs.update(|j| {
+                if let Some(t) = j.get_mut(&job) {
+                    *t = text;
+                }
+            });
+        })
+        .await;
+        c.reload().await;
+    });
+    let ready = Memo::new(move |_| {
+        c.state
+            .with(|s| s.as_ref().is_some_and(|s| s.library.is_some()))
+    });
+    let loaded = Memo::new(move |_| c.state.with(Option::is_some));
+    view! {
+        <Show when=move || loaded.get() fallback=|| view! { <p class="hush pad">"Opening the library…"</p> }>
+            <Show when=move || ready.get() || c.page.get() == Page::Settings fallback=|| view! { <Welcome/> }>
+                <Top/>
+                <main>
+                    {move || match c.page.get() {
+                        Page::Library => library::Library().into_any(),
+                        Page::Add => add::Add().into_any(),
+                        Page::Updates => updates::Updates().into_any(),
+                        Page::Settings => settings::SettingsPage().into_any(),
+                    }}
+                </main>
+            </Show>
+        </Show>
+        <div role="status" aria-live="polite">
+            {move || c.notice.get().map(|n| view! {
+                <div class="notice" class:bad=n.bad>
+                    <p>{n.text}</p>
+                    <button class="plain" on:click=move |_| c.notice.set(None)>"Dismiss"</button>
+                </div>
+            })}
+        </div>
+    }
+}
+
+#[component]
+fn Top() -> impl IntoView {
+    let c = ctx();
+    let tab = move |page: Page, name: &'static str| {
+        view! {
+            <button
+                class="tab"
+                aria-current=move || (c.page.get() == page).then_some("page")
+                on:click=move |_| c.page.set(page)
+            >
+                {name}
+                {move || (page == Page::Updates && c.updates() > 0)
+                    .then(|| view! { <span class="count">{c.updates()}</span> })}
+            </button>
+        }
+    };
+    let scanned = move || match c.jobs.with(|j| j.get(SCAN).cloned()) {
+        Some(t) => t,
+        None => match c.library().and_then(|l| l.scanned_at) {
+            Some(at) => format!("Last scan {}", when(&at)),
+            None => "Not scanned yet".into(),
+        },
+    };
+    view! {
+        <header>
+            <nav aria-label="Pages">
+                {tab(Page::Library, "Library")}
+                {tab(Page::Add, "Add")}
+                {tab(Page::Updates, "Updates")}
+                {tab(Page::Settings, "Settings")}
+            </nav>
+            <span class="hush scanned">{scanned}</span>
+            <button
+                class="main"
+                disabled=move || c.running(SCAN) || c.library().is_none_or(|l| l.apps.is_empty())
+                on:click=move |_| c.scan()
+            >
+                "Scan now"
+            </button>
+        </header>
+    }
+}
+
+/// Before there is a library, or when the chosen one does not open.
+#[component]
+fn Welcome() -> impl IntoView {
+    let c = ctx();
+    let state = move || c.state.get();
+    view! {
+        <section class="welcome">
+            <div class="shelf big" aria-hidden="true">
+                <span class="spine"></span><span class="spine"></span><span class="spine"></span>
+                <span class="slot"></span>
+            </div>
+            <h1>"Application Library"</h1>
+            {move || match state().and_then(|s| Some((s.settings.library?, s.problem?))) {
+                Some((path, why)) => view! {
+                    <p>{format!("The library at {path} could not be opened.")}</p>
+                    <p class="bad">{why}</p>
+                    <button class="main" on:click=move |_| spawn_local(c.reload())>"Try again"</button>
+                }.into_any(),
+                None => view! {
+                    <p>"Choose the folder where installers are kept. It can be on a file share, and others can use the same one."</p>
+                }.into_any(),
+            }}
+            <button class="main" on:click=move |_| settings::choose_library(c)>"Choose folder"</button>
+        </section>
+    }
+}
