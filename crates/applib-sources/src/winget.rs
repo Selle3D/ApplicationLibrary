@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use applib_types::{Arch, Hit, Kind, Role, Scope, SourceKind, Variant};
+use applib_types::{Arch, Hit, Info, Kind, Role, Scope, SourceKind, Variant};
 
 use crate::{
     Error, Fetched, FetchedFile, Offer, Order, Result, Source, date, io, name_in_url, net,
+    winget_index,
 };
 use sha2::{Digest, Sha256};
 
@@ -411,15 +412,15 @@ impl<R: Runner> Source for Winget<R> {
     }
 
     fn icon(&self, dir: &Path) -> Option<Vec<u8>> {
-        let yaml = std::fs::read_to_string(dir.join("manifest.yaml")).ok()?;
-        let (url, sha256) = published_icon(&yaml)?;
-        net::small(&url).filter(|b| {
-            let got: String = Sha256::digest(b)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            got.eq_ignore_ascii_case(&sha256)
-        })
+        picture(&std::fs::read_to_string(dir.join("manifest.yaml")).ok()?)
+    }
+
+    fn hit_icon(&self, hit: &Hit) -> Option<Vec<u8>> {
+        picture(&winget_index::manifest(check_id(&hit.id).ok()?)?)
+    }
+
+    fn info(&self, dir: &Path) -> Option<Info> {
+        crate::manifest::info(&std::fs::read_to_string(dir.join("manifest.yaml")).ok()?)
     }
 
     fn download(&self, order: &Order<'_>) -> Result<Fetched> {
@@ -562,6 +563,12 @@ fn dashes(l: &str) -> bool {
     l.len() > 2 && l.chars().all(|c| c == '-')
 }
 
+/// The icon a manifest names, when it is the one it says.
+fn picture(yaml: &str) -> Option<Vec<u8>> {
+    let (url, sha256) = published_icon(yaml)?;
+    net::small(&url).filter(|b| winget_index::hex(&Sha256::digest(b)).eq_ignore_ascii_case(&sha256))
+}
+
 /// The first icon a manifest names, and its SHA-256.
 fn published_icon(yaml: &str) -> Option<(String, String)> {
     let mut lines = yaml.lines().skip_while(|l| l.trim_end() != "Icons:");
@@ -623,6 +630,7 @@ fn parse_search(text: &str) -> Vec<Hit> {
                 name: cell(&row, 0),
                 id: cell(&row, 1),
                 version: cell(&row, 2),
+                icon: None,
             };
             check_id(&hit.id).is_ok().then_some(hit)
         })

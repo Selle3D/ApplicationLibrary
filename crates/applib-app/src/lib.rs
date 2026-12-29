@@ -8,13 +8,15 @@ mod scan;
 pub mod settings;
 mod when;
 
+pub use icons::hit_icon;
+
 use std::path::{Path, PathBuf};
 
 use applib_core::{Library, Put, sha256_file};
 use applib_sources::{Fetched, Order, Source, choco::Choco, winget::Winget};
 use applib_types::{
-    App, AppView, FileEntry, Found, Held, Hit, LibraryView, Media, SourceKind, Status, Variant,
-    VariantView, Wish,
+    App, AppView, FileEntry, Found, Held, Hit, Info, LibraryView, Media, SourceKind, Status,
+    Variant, VariantView, Wish,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -221,6 +223,11 @@ impl Program {
         })
     }
 
+    /// What the source tells of the version in `folder`.
+    pub fn info(&self, source: SourceKind, folder: &Path) -> Option<Info> {
+        self.source(source).ok()?.info(folder)
+    }
+
     /// Everything in the library, with what the last scan said, brought up to what has been
     /// downloaded since.
     pub fn view(&self) -> Result<LibraryView> {
@@ -326,7 +333,15 @@ fn now(found: Option<&Found>, held: &[Held]) -> (Status, Option<String>) {
     };
     match &f.latest {
         Some(l) if held.iter().any(|h| h.media.version == *l) => (Status::UpToDate, None),
-        Some(_) if held.is_empty() && f.status == Status::UpToDate => (Status::Update, None),
+        // It was here at the scan and has been taken away since.
+        Some(l)
+            if f.status == Status::UpToDate
+                && held
+                    .iter()
+                    .all(|h| applib_types::version::compare(&h.media.version, l).is_lt()) =>
+        {
+            (Status::Update, None)
+        }
         _ => (f.status, f.reason.clone()),
     }
 }

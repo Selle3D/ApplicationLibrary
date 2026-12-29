@@ -20,15 +20,18 @@ applib-app = { path = "crates/applib-app" }
 
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+flate2 = "1"
 roxmltree = "0.20"
+rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml_ng = "0.10"
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 # The Windows certificate store, for TLS-inspecting company gateways.
 ureq = { version = "3", features = ["platform-verifier"] }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Storage_Packaging_Appx"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]

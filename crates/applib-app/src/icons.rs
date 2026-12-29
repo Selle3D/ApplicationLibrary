@@ -3,10 +3,24 @@ use std::path::Path;
 
 use applib_icons::Format;
 use applib_types::relpath::relative_path_problem;
-use applib_types::{App, Media, Role};
+use applib_types::{App, Hit, Media, Role};
 use base64::Engine;
 
 use crate::{Program, Result};
+
+/// A picture as an address a page can show.
+fn address(bytes: &[u8]) -> Option<String> {
+    let mime = Format::of(bytes)?.mime();
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:{mime};base64,{data}"))
+}
+
+/// The picture of something a search found, as [`Program::icons`] gives it.
+pub fn hit_icon(hit: &Hit) -> Option<String> {
+    let sources = crate::sources();
+    let bytes = crate::pick(&sources, hit.source).ok()?.hit_icon(hit)?;
+    address(&applib_icons::tidy(bytes)?)
+}
 
 impl Program {
     /// Keeps a picture of the application: the one its source publishes, or else the one in
@@ -44,12 +58,7 @@ impl Program {
         Ok(apps
             .iter()
             .filter(|a| !known.contains(&a.key()))
-            .filter_map(|a| {
-                let bytes = self.library.icon(a)?;
-                let mime = Format::of(&bytes)?.mime();
-                let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                Some((a.key(), format!("data:{mime};base64,{data}")))
-            })
+            .filter_map(|a| Some((a.key(), address(&self.library.icon(a)?)?)))
             .collect())
     }
 }

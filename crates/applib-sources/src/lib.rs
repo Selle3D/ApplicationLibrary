@@ -3,13 +3,15 @@
 //! the files of this one.
 
 pub mod choco;
+mod manifest;
 mod net;
 mod script;
 pub mod winget;
+mod winget_index;
 
 use std::path::{Path, PathBuf};
 
-use applib_types::{Hit, Role, SourceKind, Variant, Wish};
+use applib_types::{Hit, Info, Role, SourceKind, Variant, Wish};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -108,6 +110,16 @@ pub trait Source: Send + Sync {
     fn download(&self, order: &Order<'_>) -> Result<Fetched>;
     /// The picture published for the application whose downloaded files are in `dir`.
     fn icon(&self, dir: &Path) -> Option<Vec<u8>> {
+        let _ = dir;
+        None
+    }
+    /// The picture published for something a search found.
+    fn hit_icon(&self, hit: &Hit) -> Option<Vec<u8>> {
+        let _ = hit;
+        None
+    }
+    /// What the description among the downloaded files in `dir` tells.
+    fn info(&self, dir: &Path) -> Option<Info> {
         let _ = dir;
         None
     }

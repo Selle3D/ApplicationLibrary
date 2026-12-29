@@ -5,6 +5,7 @@ mod add;
 mod api;
 mod library;
 mod settings;
+mod table;
 mod updates;
 
 use std::collections::HashMap;
@@ -22,12 +23,11 @@ pub enum Page {
     Settings,
 }
 
-/// The version whose details are open.
+/// The application whose page is open.
 #[derive(Clone, PartialEq)]
 pub struct Selected {
     pub source: SourceKind,
     pub id: String,
-    pub folder: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -49,7 +49,8 @@ pub struct Ctx {
     pub selected: RwSignal<Option<Selected>>,
     /// The ticked updates are being downloaded, whichever page is open.
     pub updating: RwSignal<bool>,
-    /// The applications' pictures, by their key.
+    /// The pictures of applications and of what searches found, by their key; empty for one
+    /// that has none.
     pub icons: RwSignal<HashMap<String, String>>,
 }
 
@@ -63,6 +64,15 @@ pub fn job(source: SourceKind, id: &str, variant: &Variant, version: &str) -> St
 impl Ctx {
     pub fn library(self) -> Option<LibraryView> {
         self.state.with(|s| s.as_ref()?.library.clone())
+    }
+
+    /// Opens the application's page.
+    pub fn show(self, source: SourceKind, id: &str) {
+        self.selected.set(Some(Selected {
+            source,
+            id: id.into(),
+        }));
+        self.page.set(Page::Library);
     }
 
     pub fn say(self, text: impl Into<String>) {
@@ -96,7 +106,12 @@ impl Ctx {
         }
         // They come after, so that the list never waits for its pictures.
         spawn_local(async move {
-            let known: Vec<String> = self.icons.with_untracked(|i| i.keys().cloned().collect());
+            let known: Vec<String> = self.icons.with_untracked(|i| {
+                i.iter()
+                    .filter(|(_, url)| !url.is_empty())
+                    .map(|(key, _)| key.clone())
+                    .collect()
+            });
             let new: Result<HashMap<String, String>, String> =
                 api::call("icons", json!({ "known": known })).await;
             if let Ok(new) = new
@@ -296,7 +311,11 @@ pub fn Icon(key: String, name: String) -> impl IntoView {
         .bytes()
         .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()))
         % 360;
-    move || match c.icons.with(|i| i.get(&key).cloned()) {
+    let url = Memo::new(move |_| {
+        c.icons
+            .with(|i| i.get(&key).filter(|u| !u.is_empty()).cloned())
+    });
+    move || match url.get() {
         Some(url) => view! { <img class="icon" src=url alt=""/> }.into_any(),
         None => view! {
             <span class="icon" aria-hidden="true" style=format!("background:hsl({hue} 45% 42%)")>
@@ -315,7 +334,10 @@ fn Top() -> impl IntoView {
             <button
                 class="tab"
                 aria-current=move || (c.page.get() == page).then_some("page")
-                on:click=move |_| c.page.set(page)
+                on:click=move |_| {
+                    c.selected.set(None);
+                    c.page.set(page);
+                }
             >
                 {name}
                 {move || (page == Page::Updates && c.updates() > 0)

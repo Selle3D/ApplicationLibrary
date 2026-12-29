@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use applib_types::relpath::plain_name_problem;
-use applib_types::{Hit, Role, SourceKind, Variant, version};
+use applib_types::{Hit, Info, Role, Section, SourceKind, Variant, version};
 use base64::Engine;
 use sha2::{Digest, Sha256, Sha512};
 
@@ -105,6 +105,7 @@ struct Entry {
     /// A pre-release, or one its maintainer took off the list.
     hidden: bool,
     published: Option<String>,
+    icon: Option<String>,
 }
 
 impl<W: Web> Choco<W> {
@@ -275,6 +276,7 @@ impl<W: Web> Source for Choco<W> {
                 id: e.id,
                 name: e.title,
                 version: e.version,
+                icon: e.icon,
             })
             .collect())
     }
@@ -290,11 +292,38 @@ impl<W: Web> Source for Choco<W> {
     }
 
     fn icon(&self, dir: &Path) -> Option<Vec<u8>> {
-        let package = std::fs::read_dir(dir)
-            .ok()?
-            .filter_map(|e| Some(e.ok()?.path()))
-            .find(|p| p.extension().is_some_and(|x| x == "nupkg"))?;
-        net::small(&published_icon(&package)?)
+        net::small(&encrypted(&described(&nuspec(dir)?, "iconUrl")?)?)
+    }
+
+    fn hit_icon(&self, hit: &Hit) -> Option<Vec<u8>> {
+        net::small(&encrypted(hit.icon.as_deref()?)?)
+    }
+
+    fn info(&self, dir: &Path) -> Option<Info> {
+        let xml = nuspec(dir)?;
+        let of = |name: &str| described(&xml, name);
+        let about = Section::of(
+            "About",
+            vec![
+                ("Homepage", of("projectUrl")),
+                ("Documentation", of("docsUrl")),
+                ("Support", of("bugTrackerUrl")),
+                ("License text", of("licenseUrl")),
+                ("Copyright", of("copyright")),
+                ("Package by", of("owners")),
+                ("Package source", of("packageSourceUrl")),
+                (
+                    "Tags",
+                    of("tags").map(|t| t.split_whitespace().collect::<Vec<_>>().join(", ")),
+                ),
+            ],
+        );
+        let notes = of("releaseNotes");
+        Some(Info {
+            description: of("description").or_else(|| of("summary")),
+            release_notes: notes,
+            sections: about.into_iter().collect(),
+        })
     }
 
     fn download(&self, order: &Order<'_>) -> Result<Fetched> {
@@ -417,6 +446,7 @@ fn parse(xml: &str) -> Result<Vec<Entry>> {
             algorithm: text("PackageHashAlgorithm"),
             hidden: text("IsPrerelease") == "true" || text("Published").starts_with("1900"),
             published: date(&text("Published")),
+            icon: encrypted(&text("IconUrl")),
             id,
         });
     }
@@ -509,8 +539,12 @@ fn open(path: &Path) -> std::result::Result<Contents, String> {
     Ok(c)
 }
 
-/// The address of the icon a package's description names.
-fn published_icon(package: &Path) -> Option<String> {
+/// The description inside the package in `dir`.
+fn nuspec(dir: &Path) -> Option<String> {
+    let package = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "nupkg"))?;
     let mut zip = zip::ZipArchive::new(std::fs::File::open(package).ok()?).ok()?;
     let at = (0..zip.len()).find(|i| {
         zip.by_index(*i)
@@ -520,13 +554,26 @@ fn published_icon(package: &Path) -> Option<String> {
     let f = zip.by_index(at).ok()?;
     f.take(MOST_SCRIPT).read_to_end(&mut xml).ok()?;
     let xml = String::from_utf8_lossy(&xml);
-    let doc = roxmltree::Document::parse(xml.trim_start_matches('\u{feff}')).ok()?;
-    let url = doc
+    Some(xml.trim_start_matches('\u{feff}').to_string())
+}
+
+/// The address as an `https` one. Old packages name `http` ones, whose servers mostly answer
+/// to both by now.
+fn encrypted(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    Some(format!("https://{rest}"))
+}
+
+fn described(nuspec: &str, name: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse(nuspec).ok()?;
+    let text = doc
         .descendants()
-        .find(|n| n.has_tag_name_local("iconUrl"))?
+        .find(|n| n.has_tag_name_local(name))?
         .text()?
         .trim();
-    url.starts_with("https://").then(|| url.to_string())
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// The installer's own name, or one made of the package's.

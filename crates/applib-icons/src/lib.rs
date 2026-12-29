@@ -1,5 +1,5 @@
 //! Finds the picture people know an application by, in its installer or among what a source
-//! publishes, as a PNG or an SVG. Nothing is run, and a file that does not read as it should
+//! publishes, as a PNG, GIF or SVG. Nothing is run, and a file that does not read as it should
 //! has no icon.
 
 mod exe;
@@ -36,6 +36,7 @@ pub(crate) fn read_limited(r: impl Read, max: u64) -> std::io::Result<Vec<u8>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Png,
+    Gif,
     Svg,
 }
 
@@ -45,6 +46,9 @@ impl Format {
         if bytes.starts_with(ico::PNG_MAGIC) {
             return Some(Format::Png);
         }
+        if bytes.starts_with(b"GIF8") {
+            return Some(Format::Gif);
+        }
         let start = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
         let start = start.trim_start_matches('\u{feff}').trim_start();
         (start.starts_with('<') && start.contains("<svg")).then_some(Format::Svg)
@@ -53,12 +57,13 @@ impl Format {
     pub fn mime(self) -> &'static str {
         match self {
             Format::Png => "image/png",
+            Format::Gif => "image/gif",
             Format::Svg => "image/svg+xml",
         }
     }
 }
 
-/// A published picture as one that is kept: a PNG or SVG as it is, an ICO as a PNG.
+/// A published picture as one that is kept: a PNG, GIF or SVG as it is, an ICO as a PNG.
 pub fn tidy(bytes: Vec<u8>) -> Option<Vec<u8>> {
     let kept = match Format::of(&bytes) {
         Some(_) => bytes,
@@ -94,6 +99,7 @@ mod tests {
         assert_eq!(Format::of(b"\x89PNG\r\n\x1a\nrest"), Some(Format::Png));
         let svg = b"\xef\xbb\xbf<?xml version='1.0'?>\n<svg xmlns='x'/>";
         assert_eq!(Format::of(svg), Some(Format::Svg));
+        assert_eq!(Format::of(b"GIF89a.."), Some(Format::Gif));
         assert_eq!(Format::of(b"<html>404</html>"), None);
         assert_eq!(tidy(b"<html>404</html>".to_vec()), None);
         assert_eq!(tidy(svg.to_vec()), Some(svg.to_vec()));

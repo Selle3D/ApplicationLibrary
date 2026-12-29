@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use applib_app::{Program, adtwrap, settings};
 use applib_core::Library;
 use applib_types::relpath::relative_path_problem;
-use applib_types::{Hit, LibraryView, Settings, SourceKind, Theme, Variant, Wish};
+use applib_types::{Hit, Info, LibraryView, Settings, SourceKind, Theme, Variant, Wish};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
@@ -210,6 +210,35 @@ pub async fn scan(app: AppHandle, job: String) -> R<()> {
 #[tauri::command]
 pub async fn verify(app: AppHandle, job: String) -> R<(usize, Vec<String>)> {
     blocking(move || program()?.verify(&teller(app, job)).map_err(text)).await
+}
+
+#[tauri::command]
+pub async fn hit_icon(hit: Hit) -> R<Option<String>> {
+    blocking(move || Ok(applib_app::hit_icon(&hit))).await
+}
+
+/// What the source tells of the version in a folder of the library.
+#[tauri::command]
+pub async fn info(source: SourceKind, folder: String) -> R<Option<Info>> {
+    blocking(move || {
+        let p = program()?;
+        let path = folder_in(&p.library, &folder)?;
+        Ok(p.info(source, &path))
+    })
+    .await
+}
+
+/// Opens a page in the user's own browser.
+#[tauri::command]
+pub async fn open_link(url: String) -> R<()> {
+    blocking(move || {
+        let parsed = tauri::Url::parse(&url).map_err(text)?;
+        if !matches!(parsed.scheme(), "https" | "http") {
+            return Err(format!("{url} is not a web address"));
+        }
+        tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>).map_err(text)
+    })
+    .await
 }
 
 /// The applications' icons, but for the known ones.

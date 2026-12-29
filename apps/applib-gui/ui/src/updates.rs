@@ -7,6 +7,7 @@ use applib_types::{SourceKind, Status, Variant};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::table::Heading;
 use crate::{Icon, Page, SCAN, ctx, job, when};
 
 /// What the list can be sorted by.
@@ -219,7 +220,7 @@ pub fn Updates() -> impl IntoView {
                             <th>"In library"</th>
                             <th>"Newest"</th>
                             <Heading sort by=Column::Status text="Status"/>
-                            <Heading sort by=Column::Released text="Released"/>
+                            <Heading sort by=Column::Released text="Released" last=true/>
                             <Heading sort by=Column::Source text="Source"/>
                         </tr></thead>
                         <tbody>
@@ -250,31 +251,6 @@ pub fn Updates() -> impl IntoView {
     }
 }
 
-/// A column's name that sorts by it, and the other way round when pressed again.
-#[component]
-fn Heading(sort: RwSignal<(Column, bool)>, by: Column, text: &'static str) -> impl IntoView {
-    let order = move || match sort.get() {
-        (c, false) if c == by => "ascending",
-        (c, true) if c == by => "descending",
-        _ => "none",
-    };
-    view! {
-        <th aria-sort=order>
-            <button on:click=move |_| sort.update(|s| {
-                // The newest release is what one looks for first.
-                *s = if s.0 == by { (by, !s.1) } else { (by, by == Column::Released) };
-            })>
-                {text}
-                <span aria-hidden="true">{move || match order() {
-                    "ascending" => "▲",
-                    "descending" => "▼",
-                    _ => "",
-                }}</span>
-            </button>
-        </th>
-    }
-}
-
 #[component]
 fn Row(i: Item, off: RwSignal<HashSet<String>>) -> impl IntoView {
     let c = ctx();
@@ -294,13 +270,17 @@ fn Row(i: Item, off: RwSignal<HashSet<String>>) -> impl IntoView {
     let bad = matches!(i.status, Status::Failed | Status::NotFound);
     let status = i.reason.clone().unwrap_or_else(|| i.status.label().into());
     let k = i.job();
+    let (source, id) = (i.source, i.id.clone());
     view! {
         <tr>
             <td class="tick">{tick}</td>
             <td class="name">
                 <div>
                     <Icon key=i.key.clone() name=i.name.clone()/>
-                    <span><b>{i.name.clone()}</b><small class="hush">{i.vendor.clone()}</small></span>
+                    <span>
+                        <button class="link" on:click=move |_| c.show(source, &id)>{i.name.clone()}</button>
+                        <small class="hush">{i.vendor.clone()}</small>
+                    </span>
                 </div>
             </td>
             <td class="id">{i.id.clone()}</td>

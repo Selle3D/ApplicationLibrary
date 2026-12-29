@@ -139,6 +139,11 @@ fn a_newer_version_is_found_downloaded_and_the_old_one_kept() {
     assert_eq!(held, ["2", "1"]);
     assert!(p.download(app, variant, None, QUIET).unwrap().already);
     assert_eq!(p.verify(QUIET).unwrap(), (2, vec![]));
+
+    // Taken away again after a scan that found all up to date.
+    p.scan(QUIET).unwrap();
+    std::fs::remove_dir_all(p.library.root().join(&v.held[0].folder)).unwrap();
+    assert_eq!(p.updates().unwrap().len(), 1);
 }
 
 #[test]

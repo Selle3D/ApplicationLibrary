@@ -46,7 +46,12 @@ one chosen.
 
 **Icons** come from the address the winget manifest or the Chocolatey package names, or else from the
 installer itself, and are kept in `.applib\icons`. A scan finds those of applications that have none
-yet. One without an icon is shown with its initials.
+yet. One without an icon is shown with its initials. Search results get theirs from the same addresses;
+for winget the manifest is found through the index winget keeps on this computer.
+
+**An application's page** in the window shows what `media.json` holds of each version and what the winget
+manifest or the Chocolatey package beside it tells: silent switches, product and upgrade codes, return
+codes, links and release notes. It is read from the library, so it works without internet.
 
 **winget** downloads run one at a time for each user, also when the window and `applib` are used
 together: two winget downloads of the same version disturb each other.

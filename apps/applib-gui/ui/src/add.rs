@@ -5,7 +5,36 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
-use crate::{Page, api, ctx};
+use crate::{Ctx, Icon, Page, api, ctx};
+
+/// How many pictures are asked for at once.
+const AT_ONCE: usize = 6;
+
+/// Fetches the pictures of what a search found, from the top, while `wanted` holds.
+fn pictures(c: Ctx, hits: &[Hit], wanted: impl Fn() -> bool + Copy + 'static) {
+    let mut left: Vec<Hit> = hits.to_vec();
+    left.reverse();
+    let left = StoredValue::new(left);
+    for _ in 0..AT_ONCE {
+        spawn_local(async move {
+            while wanted()
+                && let Some(hit) = left.try_update_value(Vec::pop).flatten()
+            {
+                let key = hit.key();
+                if c.icons.with_untracked(|i| i.contains_key(&key)) {
+                    continue;
+                }
+                let url: Result<Option<String>, String> =
+                    api::call("hit_icon", json!({ "hit": hit })).await;
+                let url = url.ok().flatten().unwrap_or_default();
+                c.icons.update(|i| {
+                    // The library's own may have come in the meantime.
+                    i.entry(key).or_insert(url);
+                });
+            }
+        });
+    }
+}
 
 #[component]
 pub fn Add() -> impl IntoView {
@@ -34,7 +63,11 @@ pub fn Add() -> impl IntoView {
             }
             busy.set(false);
             match r {
-                Ok(h) => hits.set(Some(h)),
+                Ok(h) => {
+                    let h: Vec<Hit> = h;
+                    pictures(c, &h, move || turn.try_get_untracked() == Some(mine));
+                    hits.set(Some(h));
+                }
                 Err(e) => {
                     hits.set(None);
                     c.fail(e);
@@ -77,6 +110,7 @@ pub fn Add() -> impl IntoView {
                             <button class="hit"
                                 aria-pressed=move || (picked.get().as_ref() == Some(&mine)).to_string()
                                 on:click=move |_| picked.set(Some(me.clone()))>
+                                <Icon key=h.key() name=h.name.clone()/>
                                 <b>{h.name.clone()}</b>
                                 <span class="number">{h.version.clone()}</span>
                                 <small class="hush">{h.id.clone()}</small>
@@ -162,7 +196,10 @@ fn Choose(hit: Hit) -> impl IntoView {
     };
     view! {
         <aside aria-label="Add an application">
-            <h2>{hit.name.clone()}</h2>
+            <div class="who">
+                <Icon key=hit.key() name=hit.name.clone()/>
+                <h2>{hit.name.clone()}</h2>
+            </div>
             <p class="hush">{format!("{} · {}", source.label(), hit.id)}</p>
             <label class="field">
                 <span>"Version"</span>

@@ -221,6 +221,48 @@ pub struct Hit {
     pub id: String,
     pub name: String,
     pub version: String,
+    /// Where its picture is, when the search told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+impl Hit {
+    /// As [`App::key`].
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.source, self.id.to_ascii_lowercase())
+    }
+}
+
+/// What a source's own description of a version tells, ready to be shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Info {
+    pub description: Option<String>,
+    pub release_notes: Option<String>,
+    pub sections: Vec<Section>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Section {
+    pub title: String,
+    /// A name and what it is; an `https:` address is a link.
+    pub facts: Vec<(String, String)>,
+}
+
+impl Section {
+    /// Of the facts there are; nothing without any.
+    pub fn of(title: &str, facts: Vec<(&str, Option<String>)>) -> Option<Section> {
+        let facts: Vec<_> = facts
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let value = value?.trim().to_string();
+                (!value.is_empty()).then(|| (name.to_string(), value))
+            })
+            .collect();
+        (!facts.is_empty()).then(|| Section {
+            title: title.into(),
+            facts,
+        })
+    }
 }
 
 /// What the last scan found for one variant: `.applib\scan.json`.
