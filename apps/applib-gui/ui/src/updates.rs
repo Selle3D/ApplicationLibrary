@@ -8,7 +8,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::table::Heading;
-use crate::{Doing, Icon, Page, SCAN, ctx, job, when};
+use crate::{Doing, Icon, SCAN, ctx, job, when};
 
 /// What the list can be sorted by.
 #[derive(Clone, Copy, PartialEq)]
@@ -181,7 +181,7 @@ pub fn Updates() -> impl IntoView {
             <Show when=move || !all.with(Vec::is_empty) fallback=move || view! {
                 <p>"The library is empty."</p>
                 <div class="actions">
-                    <button class="main" on:click=move |_| c.page.set(Page::Add)>"Add an application"</button>
+                    <button class="main" on:click=move |_| c.find.focus()>"Add an application"</button>
                 </div>
             }>
                 <div class="actions">

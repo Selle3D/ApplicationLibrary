@@ -7,7 +7,7 @@ use leptos::task::spawn_local;
 use serde_json::json;
 
 use crate::table::Heading;
-use crate::{Ctx, Doing, Icon, Page, api, ctx, job, size, when};
+use crate::{Ctx, Doing, Icon, api, ctx, job, size, when};
 
 #[component]
 pub fn Library() -> impl IntoView {
@@ -23,8 +23,8 @@ pub fn Library() -> impl IntoView {
         <Show when=move || !empty() fallback=move || view! {
             <section class="welcome">
                 <h1>"The library is empty"</h1>
-                <p>"Add an application and its installer is downloaded here. After that, a scan tells when a newer version is out."</p>
-                <button class="main" on:click=move |_| c.page.set(Page::Add)>"Add an application"</button>
+                <p>"Find an application in the field above, and its installer is downloaded here. After that, a scan tells when a newer version is out."</p>
+                <button class="main" on:click=move |_| c.find.focus()>"Add an application"</button>
             </section>
         }>
             {move || match open.get() {

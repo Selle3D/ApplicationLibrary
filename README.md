@@ -49,6 +49,9 @@ installer itself, and are kept in `.applib\icons`. A scan finds those of applica
 yet. One without an icon is shown with its initials. Search results get theirs from the same addresses;
 for winget the manifest is found through the index winget keeps on this computer.
 
+**The search** on the window's bar (Ctrl+K) asks winget and Chocolatey at once, when Enter is pressed. What
+it finds lies over the open page, and the downloads that run are listed on the bar.
+
 **An application's page** in the window shows what `media.json` holds of each version and what the winget
 manifest or the Chocolatey package beside it tells: silent switches, product and upgrade codes, return
 codes, links and release notes. It is read from the library, so it works without internet.

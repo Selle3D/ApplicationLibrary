@@ -1,8 +1,8 @@
 //! The window's front end. Built by Trunk to WebAssembly and loaded by Tauri; all file and
 //! network work happens in the backend's commands.
 
-mod add;
 mod api;
+mod find;
 mod library;
 mod settings;
 mod table;
@@ -19,7 +19,6 @@ use serde_json::json;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Library,
-    Add,
     Updates,
     Settings,
 }
@@ -53,6 +52,9 @@ pub struct Ctx {
     /// The pictures of applications and of what searches found, by their key; empty for one
     /// that has none.
     pub icons: RwSignal<HashMap<String, String>>,
+    pub find: find::Find,
+    /// The downloads that run, by job and with the application's name, oldest first.
+    pub fetches: RwSignal<Vec<(String, String)>>,
 }
 
 pub const SCAN: &str = "scan";
@@ -73,7 +75,16 @@ impl Ctx {
             source,
             id: id.into(),
         }));
-        self.page.set(Page::Library);
+        self.go(Page::Library);
+    }
+
+    /// Opens a page, in front of what the search found.
+    fn go(self, page: Page) {
+        self.find.open.set(false);
+        // Setting it anew would build the page again.
+        if self.page.get_untracked() != page {
+            self.page.set(page);
+        }
     }
 
     pub fn say(self, text: impl Into<String>) {
@@ -136,7 +147,19 @@ impl Ctx {
         });
     }
 
+    /// Starts a job that is a download.
+    pub fn fetching(self, job: &str, name: &str) {
+        self.start(job, "Starting");
+        self.fetches.update(|f| f.push((job.into(), name.into())));
+    }
+
     pub fn end(self, job: &str) {
+        if self
+            .fetches
+            .with_untracked(|f| f.iter().any(|(k, _)| k == job))
+        {
+            self.fetches.update(|f| f.retain(|(k, _)| k != job));
+        }
         self.jobs.update(|j| {
             j.remove(job);
         });
@@ -186,7 +209,11 @@ impl Ctx {
         if self.running(&job) {
             return false;
         }
-        self.start(&job, "Starting");
+        let name = self.library().and_then(|l| {
+            let a = l.apps.into_iter().find(|a| a.app.is(source, id))?;
+            Some(a.app.name)
+        });
+        self.fetching(&job, name.as_deref().unwrap_or(id));
         let r: Result<(), String> = api::call(
             "download",
             json!({ "job": job, "source": source, "id": id, "variant": variant, "version": version }),
@@ -240,6 +267,8 @@ fn App() -> impl IntoView {
         selected: RwSignal::new(None),
         updating: RwSignal::new(false),
         icons: RwSignal::default(),
+        find: find::Find::new(),
+        fetches: RwSignal::default(),
     };
     provide_context(c);
     spawn_local(async move {
@@ -264,12 +293,16 @@ fn App() -> impl IntoView {
             <Show when=move || ready.get() || c.page.get() == Page::Settings fallback=|| view! { <Welcome/> }>
                 <Top/>
                 <main>
-                    {move || match c.page.get() {
-                        Page::Library => library::Library().into_any(),
-                        Page::Add => add::Add().into_any(),
-                        Page::Updates => updates::Updates().into_any(),
-                        Page::Settings => settings::SettingsPage().into_any(),
-                    }}
+                    <div class="under" prop:inert=move || c.find.open.get()>
+                        {move || match c.page.get() {
+                            Page::Library => library::Library().into_any(),
+                            Page::Updates => updates::Updates().into_any(),
+                            Page::Settings => settings::SettingsPage().into_any(),
+                        }}
+                    </div>
+                    <Show when=move || c.find.open.get()>
+                        <find::Results/>
+                    </Show>
                 </main>
             </Show>
         </Show>
@@ -322,8 +355,11 @@ fn Top() -> impl IntoView {
                 class="tab"
                 aria-current=move || (c.page.get() == page).then_some("page")
                 on:click=move |_| {
-                    c.selected.set(None);
-                    c.page.set(page);
+                    // Under the search lies the page as it was left.
+                    if !(c.find.open.get_untracked() && c.page.get_untracked() == page) {
+                        c.selected.set(None);
+                    }
+                    c.go(page);
                 }
             >
                 {name}
@@ -343,19 +379,77 @@ fn Top() -> impl IntoView {
         <header>
             <nav aria-label="Pages">
                 {tab(Page::Library, "Library")}
-                {tab(Page::Add, "Add")}
                 {tab(Page::Updates, "Updates")}
                 {tab(Page::Settings, "Settings")}
             </nav>
+            <find::Field/>
+            <Fetches/>
             <span class="hush scanned">{scanned}</span>
             <button
                 class="main"
                 disabled=move || c.running(SCAN) || c.library().is_none_or(|l| l.apps.is_empty())
                 on:click=move |_| c.scan()
             >
-                "Scan now"
+                {move || if c.running(SCAN) { "Scanning…" } else { "Scan now" }}
             </button>
         </header>
+    }
+}
+
+/// The downloads that run, wherever they were started.
+#[component]
+fn Fetches() -> impl IntoView {
+    let c = ctx();
+    let open = RwSignal::new(false);
+    let count = Memo::new(move |_| c.fetches.with(Vec::len));
+    Effect::new(move |_| {
+        if count.get() == 0 {
+            open.set(false);
+        }
+    });
+    let keys = window_event_listener(leptos::ev::keydown, move |e| {
+        if e.key() == "Escape" {
+            // One thing at a time.
+            if open.get_untracked() {
+                open.set(false);
+            } else {
+                c.find.open.set(false);
+            }
+        } else if e.key().eq_ignore_ascii_case("k") && (e.ctrl_key() || e.meta_key()) {
+            e.prevent_default();
+            c.find.focus();
+        }
+    });
+    on_cleanup(move || keys.remove());
+    // With one, how far it is; with more, how many.
+    let percent = move || {
+        let (job, _) = c.fetches.with(|f| f.first().cloned())?;
+        c.jobs.with(|j| j.get(&job)?.part?.percent())
+    };
+    let text = move || match count.get() {
+        1 => c.fetches.with(|f| f[0].1.clone()),
+        n => format!("{n} downloads"),
+    };
+    view! {
+        <Show when=move || { count.get() > 0 }>
+            <div class="fetches">
+                <button class="fetching" aria-expanded=move || open.get().to_string()
+                    title="Show what is being downloaded"
+                    on:click=move |_| open.update(|o| *o = !*o)>
+                    <span class="what">{text}</span>
+                    <span class="number">{move || (count.get() == 1)
+                        .then(|| percent().map_or("…".into(), |p| format!("{p}%")))}</span>
+                </button>
+                <Show when=move || open.get()>
+                    <div class="shade clear" on:click=move |_| open.set(false)></div>
+                    <div class="list" role="group" aria-label="Downloads">
+                        <For each=move || c.fetches.get() key=|(job, _)| job.clone() let((job, name))>
+                            <div><b>{name}</b><Doing job/></div>
+                        </For>
+                    </div>
+                </Show>
+            </div>
+        </Show>
     }
 }
 
