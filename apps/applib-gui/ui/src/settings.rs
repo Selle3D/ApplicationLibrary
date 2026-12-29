@@ -68,8 +68,16 @@ pub fn SettingsPage() -> impl IntoView {
             c.reload().await;
         });
     };
-    let look_in = move |source: String| {
-        let only = SourceKind::ALL.iter().find(|s| s.to_string() == source);
+    let look_in = move |source: SourceKind, on: bool| {
+        let mut all = set().searched();
+        all.retain(|s| *s != source);
+        if on {
+            all.push(source);
+        }
+        let only = match all[..] {
+            [one] => Some(one),
+            _ => None,
+        };
         spawn_local(async move {
             let r: Result<(), String> = api::call("set_search", json!({ "only": only })).await;
             match r {
@@ -103,16 +111,23 @@ pub fn SettingsPage() -> impl IntoView {
             {move || problems.get().into_iter().map(|p| view! { <p class="bad">{p}</p> }).collect_view()}
 
             <h2>"Search"</h2>
-            <label class="field pick">
-                <span class="hush">"Find applications in"</span>
-                <select on:change=move |e| look_in(event_target_value(&e))>
-                    <option value="" selected=move || set().search_only.is_none()>"winget and Chocolatey"</option>
-                    {SourceKind::ALL.iter().map(|&s| view! {
-                        <option value=s.to_string() selected=move || set().search_only == Some(s)>{format!("Only {}", s.label())}</option>
-                    }).collect_view()}
-                </select>
-                <small class="hush">"A scan still looks for newer versions of everything in the library."</small>
-            </label>
+            <p class="hush">"Where the search looks for applications. A scan still looks for newer versions of everything in the library."</p>
+            {SourceKind::ALL.iter().map(|&s| {
+                let on = move || set().searched().contains(&s);
+                view! {
+                    <label class="check">
+                        // The last one stays on: a search has to look somewhere.
+                        <input type="checkbox" prop:checked=on
+                            disabled=move || on() && set().searched().len() == 1
+                            on:change=move |e| look_in(s, event_target_checked(&e))/>
+                        <span><b>{s.label()}</b>
+                            <small class="hush">{match s {
+                                SourceKind::Winget => "Microsoft's package source, with the installer itself",
+                                SourceKind::Choco => "The Chocolatey community's packages; some need internet to install",
+                            }}</small></span>
+                    </label>
+                }
+            }).collect_view()}
 
             <h2>"Appearance"</h2>
             <label class="field pick">

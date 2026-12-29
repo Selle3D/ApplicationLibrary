@@ -124,6 +124,7 @@ aside .check { margin: 16px 0; }
 .page h2 { margin: 30px 0 6px; }
 .page > .actions, .page > button { margin-top: 12px; }
 .check small { display: block; }
+.page > .check { width: fit-content; margin-top: 12px; }
 .path { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .page.wide > * { max-width: none; }
 .actions input[type="search"] { width: min(300px, 100%); }
