@@ -3,9 +3,11 @@
 //! depends on it.
 
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use applib_types::relpath::plain_name_problem;
 use applib_types::{Adtwrap, Arch, FileEntry, Media, Packaged, Role, SourceKind};
 
 use crate::{Error, Result};
@@ -35,6 +37,18 @@ pub fn create_package(set: &Adtwrap, folder: &Path, media: &Media) -> Result<Pac
             continue;
         };
         let file = inside(folder, f);
+        // Kept until adtwrap has copied what was unpacked.
+        let (_unpacked, file) = if ends(f, &[".zip"]) {
+            match unpacked(&file, media.variant.arch) {
+                Ok((dir, package)) => (Some(dir), package),
+                Err(why) => {
+                    left.push(format!("{name} was not added: {why}"));
+                    continue;
+                }
+            }
+        } else {
+            (None, file)
+        };
         let words: [&OsStr; 4] = [
             "prerequisite".as_ref(),
             "add".as_ref(),
@@ -52,6 +66,67 @@ pub fn create_package(set: &Adtwrap, folder: &Path, media: &Media) -> Result<Pac
         }
     }
     Ok(Packaged { said, added, left })
+}
+
+/// The package for `arch` in a zip, which is how WinGet delivers some of the frameworks an
+/// MSIX needs, in a folder of its own.
+fn unpacked(
+    zip: &Path,
+    arch: Option<Arch>,
+) -> std::result::Result<(tempfile::TempDir, PathBuf), String> {
+    /// More than any framework: Windows App Runtime is under 100 MB.
+    const MOST: u64 = 512 << 20;
+    let text = |e: &dyn std::fmt::Display| format!("the zip could not be read: {e}");
+    let file = std::fs::File::open(zip).map_err(|e| text(&e))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| text(&e))?;
+    let arch = arch.unwrap_or(Arch::X64).to_string();
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| text(&e))?;
+        // Only the last part of the name is used, so nothing is written outside the folder.
+        let name = entry.name().map_err(|e| text(&e))?.replace('\\', "/");
+        let name = name.rsplit('/').next().unwrap_or_default().to_string();
+        let lower = name.to_ascii_lowercase();
+        if !(lower.ends_with(".appx") || lower.ends_with(".msix"))
+            || plain_name_problem(&name).is_some()
+        {
+            continue;
+        }
+        let dir = tempfile::tempdir().map_err(|e| text(&e))?;
+        let to = dir.path().join(&name);
+        let mut out = std::fs::File::create_new(&to).map_err(|e| text(&e))?;
+        let size =
+            std::io::copy(&mut entry.by_ref().take(MOST + 1), &mut out).map_err(|e| text(&e))?;
+        drop(out);
+        if size > MOST {
+            return Err(format!("{name} in the zip is larger than 512 MB"));
+        }
+        if architecture(&to).is_some_and(|a| a == arch || a == "neutral") {
+            return Ok((dir, to));
+        }
+    }
+    Err(format!("the zip holds no .appx or .msix for {arch}"))
+}
+
+/// The architecture an MSIX package's manifest names.
+fn architecture(package: &Path) -> Option<String> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(package).ok()?).ok()?;
+    let mut xml = String::new();
+    zip.by_name("AppxManifest.xml")
+        .ok()?
+        .take(4 << 20)
+        .read_to_string(&mut xml)
+        .ok()?;
+    let id = xml.split_once("<Identity")?.1.split_once('>')?.0;
+    let Some((_, value)) = id.split_once("ProcessorArchitecture=") else {
+        return Some("neutral".into());
+    };
+    let quote = value.chars().next()?;
+    Some(value[1..].split_once(quote)?.0.to_ascii_lowercase())
+}
+
+fn ends(f: &FileEntry, with: &[&str]) -> bool {
+    let name = f.path.to_ascii_lowercase();
+    with.iter().any(|w| name.ends_with(w))
 }
 
 fn inside(folder: &Path, f: &FileEntry) -> PathBuf {
@@ -75,18 +150,14 @@ fn shown(f: &FileEntry) -> String {
     }
 }
 
-/// The installers a package can run first, and what else the application needs.
+/// What a package can install first, and what else the application needs.
 fn dependencies(m: &Media) -> (Vec<&FileEntry>, Vec<String>) {
     let mut left = m.needs_internet.clone();
     // Chocolatey's notes are about its packages, which adtwrap does not use.
     if m.source == SourceKind::Winget {
         left.extend(m.notes.iter().cloned());
     }
-    let ends = |f: &FileEntry, with: &[&str]| {
-        let name = f.path.to_ascii_lowercase();
-        with.iter().any(|w| name.ends_with(w))
-    };
-    let runs = |f: &FileEntry| ends(f, &[".exe", ".msi"]);
+    let runs = |f: &FileEntry| ends(f, &[".exe", ".msi", ".appx", ".msix", ".zip"]);
     let all = || m.files.iter().filter(|f| f.role == Role::Dependency);
     for f in all().filter(|f| !runs(f) && !ends(f, &["/manifest.yaml"])) {
         let (id, _) = parts(f);
@@ -107,7 +178,7 @@ fn dependencies(m: &Media) -> (Vec<&FileEntry>, Vec<String>) {
             }
         } else {
             left.push(format!(
-                "{} was not added: adtwrap takes only an EXE or an MSI",
+                "{} was not added: adtwrap takes an EXE, an MSI, an APPX or an MSIX",
                 shown(f)
             ));
         }
@@ -241,14 +312,16 @@ mod tests {
                 file("Dependencies/VC.x64/VC_redist.x64.EXE", Role::Dependency),
                 file("Dependencies/VC.x64/manifest.yaml", Role::Dependency),
                 file("Dependencies/Xaml/x.zip", Role::Dependency),
+                file("Dependencies/Font/f.ttf", Role::Dependency),
             ],
         );
         m.notes.push("Needs the Windows features NetFx3".into());
         let (add, left) = dependencies(&m);
-        assert_eq!(add.len(), 1);
+        assert_eq!(add.len(), 2);
         assert_eq!(shown(add[0]), "VC.x64 (VC_redist.x64.EXE)");
+        assert_eq!(shown(add[1]), "Xaml (x.zip)");
         assert_eq!(left.len(), 2, "{left:?}");
-        assert!(left[0].contains("NetFx3") && left[1].contains("Xaml (x.zip)"));
+        assert!(left[0].contains("NetFx3") && left[1].contains("Font (f.ttf)"));
     }
 
     #[test]
@@ -284,6 +357,51 @@ mod tests {
         assert_eq!(name.as_deref(), Some("VC"));
         assert_eq!(todo, ["add the arguments that install it"]);
         assert_eq!(project("nothing"), None);
+    }
+
+    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(data).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn the_package_for_the_architecture_comes_out_of_a_zip() {
+        let package = |arch: &str| {
+            let xml =
+                format!(r#"<Package><Identity Name="Ui" {arch} Version="1.0.0.0" /></Package>"#);
+            zip_of(&[("AppxManifest.xml", xml.as_bytes())])
+        };
+        let (arm, x64) = (
+            package(r#"ProcessorArchitecture="arm64""#),
+            package("ProcessorArchitecture='x64'"),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("ui.zip");
+        std::fs::write(
+            &zip,
+            zip_of(&[
+                ("tools/arm64/Ui.appx", &arm),
+                ("tools/readme.txt", b"x64"),
+                ("../../x64/Ui.appx", &x64),
+            ]),
+        )
+        .unwrap();
+        let (kept, file) = unpacked(&zip, Some(Arch::X64)).unwrap();
+        assert_eq!(file, kept.path().join("Ui.appx"));
+        assert_eq!(std::fs::read(&file).unwrap(), x64);
+        let (_kept, file) = unpacked(&zip, Some(Arch::Arm64)).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), arm);
+        let why = unpacked(&zip, Some(Arch::X86)).unwrap_err();
+        assert!(why.contains("for x86"), "{why}");
+        std::fs::write(&zip, "no zip").unwrap();
+        assert!(unpacked(&zip, None).is_err());
+        assert_eq!(architecture(&dir.path().join("none")), None);
     }
 
     #[test]

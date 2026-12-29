@@ -85,7 +85,9 @@ company that is active in adtwrap.
 
 What the application needs first, such as a Visual C++ runtime, is added to the package with
 `adtwrap prerequisite add`, which installs it only where it is missing. adtwrap takes an EXE or an
-MSI. Anything else the application needs is listed after the package is made, with the reason, as
+MSI, and for an MSIX application the `.appx` or `.msix` of the frameworks it needs, which are
+taken out of a zip when WinGet delivers them in one. The frameworks need an adtwrap newer than
+0.7.0; an older one refuses them, and that is told. Anything else the application needs is listed after the package is made, with the reason, as
 is what adtwrap leaves to you, such as the silent arguments of an installer it does not know.
 
 ## Building
