@@ -3,6 +3,23 @@
 All notable changes to Application Library are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- A version with a letter, such as OpenSSL 1.1.1k, counts as later than the one without, in the
+  security check and in scans.
+- The security check no longer says *None known* when NVD has no reports of the product chosen by hand,
+  or when a report names only the version of a part of the program.
+- A security check that gets no answer keeps the flaws found before. It no longer undoes a product
+  somebody else chose while it ran, nor forgets an application whose record cannot be read.
+- A report about another program that only names this one, such as *QAT Engine for OpenSSL*, no longer
+  counts as a known flaw. When that is unclear it is shown as one that may apply.
+- *OBS Studio* and the like are no longer taken for a product named by their last word alone.
+- Long answers from NVD get up to 15 minutes on a slow connection, instead of one.
+- An application NVD does not have is not asked for again within 20 hours, and when only CISA did not
+  answer, only CISA is asked again.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
