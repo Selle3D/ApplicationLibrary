@@ -66,7 +66,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "applib-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "applib-core",
  "applib-icons",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "applib-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "applib-types",
  "serde",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "applib-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "applib-app",
  "applib-core",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "applib-icons"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cab",
  "ico",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "applib-sources"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "applib-types",
  "base64 0.22.1",
@@ -140,14 +140,14 @@ dependencies = [
 
 [[package]]
 name = "applib-types"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "applib-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "applib-types",
  "console_error_panic_hook",
