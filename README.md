@@ -4,26 +4,30 @@ A Windows desktop app (and command line) that downloads installers from winget a
 into a library on a shared folder, and scans for newer versions. Nothing is installed on the
 computer: the files are kept for packaging and deployment.
 
+![The library, with the newest version, size and status of each application](docs/images/library.png)
+
 ## Quick start
 
-Install the MSI from the [latest release](https://github.com/Selle3D/ApplicationLibrary/releases/latest), start *Application Library* and choose a folder. Several people can use the
-same folder on a file share. Or from the command line:
+Install the MSI from the [latest release](https://github.com/Selle3D/ApplicationLibrary/releases/latest),
+start *Application Library* and choose a folder. Several people can use the same folder on a file
+share. Type the name of an application at the top, press Enter and download it. **Scan now** then
+tells when a newer version is out.
+
+The [guide](docs/README.md) has the rest:
+[getting started](docs/getting-started.md), [updates](docs/updates.md), also on a schedule,
+[a shared library](docs/shared-library.md) and [troubleshooting](docs/troubleshooting.md).
+
+The same from the command line, with `applib.exe` from the program's folder:
 
 ```powershell
 applib init \\server\share\Library
-applib search 7zip
 applib add 7zip.7zip --arch x64 --type msi
 applib add zoom --source choco
 applib scan
 applib download --all-updates
-applib list
-applib verify
 ```
 
-`applib scan` ends with 0 when nothing is new, 10 when there are updates, and 1 when an
-application could not be scanned, so it can run in the Task Scheduler. Run it as a user account
-that has winget; the SYSTEM account does not. `--library <folder>` uses another library than the
-one chosen.
+`--library <folder>` uses another library than the one chosen.
 
 ## The library
 
@@ -48,14 +52,6 @@ one chosen.
 installer itself, and are kept in `.applib\icons`. A scan finds those of applications that have none
 yet. One without an icon is shown with its initials. Search results get theirs from the same addresses;
 for winget the manifest is found through the index winget keeps on this computer.
-
-**The search** on the window's bar (Ctrl+K) asks winget and Chocolatey at once, or only the one
-chosen in the settings, when Enter is pressed. What
-it finds lies over the open page, and the downloads that run are listed on the bar.
-
-**An application's page** in the window shows what `media.json` holds of each version and what the winget
-manifest or the Chocolatey package beside it tells: silent switches, product and upgrade codes, return
-codes, links and release notes. It is read from the library, so it works without internet.
 
 **How far a download has come** is shown with its size. winget tells that only to a console, so it runs in
 one that is not seen; should that fail, the download goes on without it.
