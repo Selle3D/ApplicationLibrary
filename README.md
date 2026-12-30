@@ -1,8 +1,9 @@
 # Application Library
 
 A Windows desktop app (and command line) that downloads installers from winget and Chocolatey
-into a library on a shared folder, and scans for newer versions. Nothing is installed on the
-computer: the files are kept for packaging and deployment.
+into a library on a shared folder, scans for newer versions and, if you turn it on, checks the
+library for publicly reported security flaws. Nothing is installed on the computer: the files are
+kept for packaging and deployment.
 
 ![The library, with the newest version, size and status of each application](docs/images/library.png)
 

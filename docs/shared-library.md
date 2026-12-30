@@ -35,7 +35,7 @@ computer name, such as *anna on PC-01*. Everyone who can read the folder can see
 - **Settings > Check all files**, or `applib verify`, compares every file with the SHA-256 recorded
   when it was downloaded.
 
-  ![Settings, with the library folder and the button Check all files](images/settings.png)
+  ![Settings, with the library folder, the button Check all files and the switch for security flaws](images/settings.png)
 
 - To free space, delete the folder of a version you no longer need. A scan offers the newest version
   again if you delete that one.

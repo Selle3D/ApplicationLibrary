@@ -63,6 +63,18 @@ Someone or something has changed the file since it was downloaded. Do not instal
 - **winget could not be started, or fails:** run `winget search 7zip` in a terminal. If that fails too,
   update *App Installer*. The SYSTEM account does not have winget.
 
+## Could not be checked
+
+The security check could not say anything about the version. It does not mean that it has flaws, nor
+that it has none. The application's page gives the reason:
+
+- **NVD has no product of this name**, or **It is not clear which product in NVD it is:** click **Change**
+  and tick the right product, or choose *Not in NVD* if it is not there. See
+  [Which product it is](security-flaws.md#which-product-it-is).
+- **NVD, OSV or CISA could not be reached:** check again later. NVD limits how much is asked, and a
+  [free key](security-flaws.md#how-long-it-takes) helps. A firewall must let through
+  `services.nvd.nist.gov`, `api.osv.dev` and `www.cisa.gov`.
+
 ## Proxy
 
 Chocolatey, icons and other direct downloads use the proxy that Windows is set to use, including an
