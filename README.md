@@ -92,12 +92,18 @@ is what adtwrap leaves to you, such as the silent arguments of an installer it d
 
 ## Building
 
-Needs Rust, `cargo install tauri-cli trunk` and WebView2.
+Needs Rust, WebView2 and the pinned `trunk`, `tauri-cli` and `wasm-bindgen-cli`, which
+`tools\Get-BuildTools.ps1` fetches and checks.
 
 ```powershell
 cargo test --workspace
-.\tools\build.ps1        # the MSI, in apps\applib-gui\target\release\bundle\msi
+.\tools\Get-BuildTools.ps1 -OutputPath C:\build-tools
+$env:PATH = "C:\build-tools;$env:PATH"
+.\tools\build.ps1        # the MSI and its SHA-256, in release\
 ```
+
+A version tag such as `v0.1.0` makes the same build on GitHub (`.github\workflows\release.yml`) and
+keeps the files with that run; publishing them is done by hand.
 
 | Folder | What |
 |---|---|
@@ -109,4 +115,16 @@ cargo test --workspace
 | `crates/applib-cli` | `applib.exe` |
 | `apps/applib-gui` | The window (Tauri and Leptos) |
 
-The programs are not signed yet, so Smart App Control may block them. GPL-3.0.
+## Code signing policy
+
+The programs are not signed yet, so Smart App Control may block them. See the
+[code signing policy](CODE-SIGNING.md) for how signing will be done and who approves it.
+
+- [Privacy policy](PRIVACY.md): what Application Library sends, and to whom.
+- [Reporting a security problem](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+
+## License
+
+GNU General Public License v3.0 only; see [LICENSE](LICENSE). The MSI includes
+`THIRD-PARTY-NOTICES.txt`, with the licences of the libraries in Application Library.

@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Toolchain
+        run: rustup show active-toolchain
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+
+  # The window: its own workspace. Tauri wants the front end's dist folder and the command line
+  # beside it to exist at compile time; the lints do not need real ones.
+  gui:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/applib-gui
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Placeholders
+        run: |
+          mkdir ui/dist
+          mkdir src-tauri/bin
+          New-Item src-tauri/bin/applib-x86_64-pc-windows-msvc.exe
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy (window)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (front end, wasm)
+        run: cargo clippy -p applib-ui --target wasm32-unknown-unknown --locked -- -D warnings
+
+  # The cargo-deny action runs in a container, which only Linux runners support.
+  # It reads Cargo.lock and the metadata, so the Windows-only dependencies are still judged.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: cargo-deny
+        # v2.1.5
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+      - name: cargo-deny (window)
+        # v2.1.5
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+        with:
+          manifest-path: apps/applib-gui/Cargo.toml
+          arguments: --all-features --config deny.toml

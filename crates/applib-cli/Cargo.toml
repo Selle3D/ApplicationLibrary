@@ -14,6 +14,9 @@ workspace = true
 name = "applib"
 path = "src/main.rs"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 applib-app.workspace = true
 applib-core.workspace = true

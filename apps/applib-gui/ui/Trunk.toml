@@ -9,3 +9,7 @@ open = false
 
 [watch]
 ignore = ["dist"]
+
+[tools]
+# Matches the wasm-bindgen crate; tools\Get-BuildTools.ps1 fetches the same version.
+wasm_bindgen = "0.2.131"
