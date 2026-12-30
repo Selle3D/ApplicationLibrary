@@ -8,7 +8,12 @@ publicly reported. It is off until you turn it on, for yourself, in **Settings >
 1. Turn on *Look for known security flaws* in *Settings*.
 2. Open *Library* and click **Check security**. Every version in the library is checked, not only the
    newest.
+
+   ![The library with the button Check security and the column Security](images/security.png)
+
 3. Open an application to see its flaws, with the score and a link to each report.
+
+   ![The flaws in 7-Zip 24.07, the first one used in attacks](images/flaws.png)
 
 | Security | Meaning |
 |---|---|
