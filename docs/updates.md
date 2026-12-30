@@ -56,4 +56,4 @@ Register-ScheduledTask -TaskName "Application Library scan" -Action $action -Tri
 - *Last Run Result* in the Task Scheduler is the code above, so `0xA` means there are updates.
 - The result is saved in the library. Everyone who uses it sees it in *Updates*.
 
-Next: [A shared library](shared-library.md)
+Next: [Known security flaws](security-flaws.md)

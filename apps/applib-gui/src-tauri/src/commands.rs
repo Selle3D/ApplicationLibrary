@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use applib_app::{Program, adtwrap, settings};
+use applib_app::{Program, adtwrap, security, settings};
 use applib_core::Library;
 use applib_types::relpath::relative_path_problem;
 use applib_types::{
@@ -60,7 +60,12 @@ pub async fn state() -> R<State> {
         let (library, problem) = match &settings.library {
             None => (None, None),
             Some(_) => match program().and_then(|p| p.view().map_err(text)) {
-                Ok(v) => (Some(v), None),
+                Ok(mut v) => {
+                    if !settings.vulnerabilities {
+                        security::without(&mut v);
+                    }
+                    (Some(v), None)
+                }
                 Err(e) => (None, Some(e)),
             },
         };
@@ -122,6 +127,51 @@ pub async fn set_adtwrap(enabled: bool) -> R<()> {
         let mut s = settings::load().map_err(text)?;
         s.adtwrap.enabled = enabled;
         settings::save(&s).map_err(text)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_vulnerabilities(enabled: bool) -> R<()> {
+    blocking(move || {
+        let mut s = settings::load().map_err(text)?;
+        s.vulnerabilities = enabled;
+        settings::save(&s).map_err(text)
+    })
+    .await
+}
+
+/// Looks for reported security flaws, in one application or in all; only when the user has
+/// turned it on.
+#[tauri::command]
+pub async fn check(
+    app: AppHandle,
+    job: String,
+    source: Option<SourceKind>,
+    id: Option<String>,
+) -> R<()> {
+    blocking(move || {
+        if !settings::load().map_err(text)?.vulnerabilities {
+            return Err("Looking for security flaws is turned off in Settings".into());
+        }
+        let p = program()?;
+        let only = match (source, id) {
+            (Some(s), Some(id)) => Some(p.app(s, &id).map_err(text)?),
+            _ => None,
+        };
+        p.check(only.as_ref(), &teller(app, job)).map_err(text)?;
+        Ok(())
+    })
+    .await
+}
+
+/// Keeps what NVD calls an application; nothing to have it guessed.
+#[tauri::command]
+pub async fn name_products(source: SourceKind, id: String, products: Option<Vec<String>>) -> R<()> {
+    blocking(move || {
+        let p = program()?;
+        let a = p.app(source, &id).map_err(text)?;
+        p.name_products(&a, products).map_err(text)
     })
     .await
 }

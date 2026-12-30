@@ -1,9 +1,6 @@
 //! What the library is made of, shared by the program and the window's front end. Nothing
 //! here touches the disk or the network.
 
-pub mod relpath;
-pub mod version;
-
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -33,6 +30,10 @@ macro_rules! names {
         }
     };
 }
+
+pub mod flaws;
+pub mod relpath;
+pub mod version;
 
 names!(SourceKind { Winget = "winget", Choco = "choco" });
 names!(Arch { X64 = "x64", X86 = "x86", Arm64 = "arm64", Arm = "arm", Neutral = "neutral" });
@@ -420,6 +421,9 @@ pub struct Scan {
 pub struct AppView {
     pub app: App,
     pub variants: Vec<VariantView>,
+    /// What the last check for security flaws found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flaws: Option<flaws::AppFlaws>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,6 +449,9 @@ pub struct LibraryView {
     pub root: String,
     pub scanned_at: Option<String>,
     pub scanned_by: Option<String>,
+    /// When security flaws were last looked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
     pub apps: Vec<AppView>,
     /// Records that could not be read, so that a damaged one does not hide the rest.
     pub problems: Vec<String>,
@@ -469,6 +476,9 @@ pub struct Settings {
     pub theme: Theme,
     /// The only source the window searches; every one without it.
     pub search_only: Option<SourceKind>,
+    /// Look for reported security flaws, which tells others what is in the library. Off
+    /// unless the user turns it on.
+    pub vulnerabilities: bool,
     pub adtwrap: Adtwrap,
 }
 
@@ -574,5 +584,6 @@ mod tests {
     fn settings_from_an_older_program_still_read() {
         let s: Settings = serde_json::from_str("{}").unwrap();
         assert!(!s.adtwrap.enabled);
+        assert!(!s.vulnerabilities);
     }
 }

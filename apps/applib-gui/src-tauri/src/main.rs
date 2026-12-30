@@ -4,6 +4,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+#[cfg(windows)]
+mod menu;
 
 /// Whether the window may load `url`: only the app itself.
 fn stays_in_app(url: &tauri::Url) -> bool {
@@ -30,6 +32,10 @@ fn main() {
         .setup(|app| {
             let theme = applib_app::settings::load().map(|s| s.theme);
             commands::show_theme(app.handle(), theme.unwrap_or_default());
+            #[cfg(windows)]
+            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                menu::tidy(&window);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -37,6 +43,9 @@ fn main() {
             commands::choose_library,
             commands::choose_adtwrap,
             commands::set_adtwrap,
+            commands::set_vulnerabilities,
+            commands::check,
+            commands::name_products,
             commands::set_theme,
             commands::set_search,
             commands::search,

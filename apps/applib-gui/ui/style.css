@@ -125,6 +125,7 @@ aside .check { margin: 16px 0; }
 .page > .actions, .page > button { margin-top: 12px; }
 .check small { display: block; }
 .page > .check { width: fit-content; margin-top: 12px; }
+.page > .check + .hush { margin-top: 8px; }
 .path { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .page.wide > * { max-width: none; }
 .actions input[type="search"] { width: min(300px, 100%); }
@@ -177,6 +178,9 @@ button.back { border: 0; background: none; padding: 0; min-height: 0; margin: 0 
 dl { display: grid; grid-template-columns: minmax(96px, max-content) 1fr; gap: 5px 16px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; min-width: 0; user-select: text; }
+.verdict small { display: block; }
+td.wrap { white-space: normal; min-width: 260px; }
+.pickone { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 td.path { white-space: normal; min-width: 180px; }
 .doing { display: grid; gap: 4px; color: var(--accent); overflow-wrap: anywhere; }
 progress { appearance: none; width: 100%; max-width: 320px; height: 6px; border: 0; border-radius: 3px; background: var(--line); overflow: hidden; }

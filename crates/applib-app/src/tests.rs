@@ -242,3 +242,78 @@ fn nothing_is_added_when_the_download_fails() {
     );
     assert!(p.view().unwrap().apps.is_empty());
 }
+
+/// NVD with one report of `vendor:tool`, and nothing anywhere else.
+struct Reported {
+    asked: std::sync::Arc<Mutex<usize>>,
+}
+
+impl applib_sources::flaws::Web for Reported {
+    fn get(&self, url: &str) -> applib_sources::Result<Vec<u8>> {
+        if url.contains("cisa.gov") {
+            return Ok(br#"{"vulnerabilities":[{"cveID":"CVE-1"}]}"#.to_vec());
+        }
+        *self.asked.lock().unwrap() += 1;
+        let text = if url.contains("Match") && url.contains("tool&") {
+            r#"{"totalResults":1,"vulnerabilities":[{"cve":{"id":"CVE-1","configurations":[{"nodes":[{"cpeMatch":[
+                {"vulnerable":true,"criteria":"cpe:2.3:a:other:tool:*:*:*:*:*:*:*:*","versionEndExcluding":"2"}]}]}]}}]}"#
+        } else {
+            r#"{"totalResults":0,"vulnerabilities":[]}"#
+        };
+        Ok(text.into())
+    }
+    fn post(&self, _: &str, _: &str) -> applib_sources::Result<Vec<u8>> {
+        Ok(b"{}".to_vec())
+    }
+}
+
+#[test]
+fn flaws_are_looked_for_in_every_version_kept() {
+    use applib_types::flaws::Verdict;
+    let source = Fake::new(SourceKind::Winget, &[("tool", &["2", "1"])]);
+    let (_tmp, mut p) = program(vec![source]);
+    let asked = std::sync::Arc::<Mutex<usize>>::default();
+    p.web = Box::new(Reported {
+        asked: asked.clone(),
+    });
+    p.add(SourceKind::Winget, "tool", &wish("1"), QUIET)
+        .unwrap();
+    p.scan(QUIET).unwrap();
+    let app = p.app(SourceKind::Winget, "tool").unwrap();
+
+    // "App tool" by Vendor is nothing NVD knows, so nothing is said to be fine.
+    let s = p.check(None, QUIET).unwrap();
+    assert_eq!(s.app(&app).unwrap().verdict("1"), Verdict::Unclear);
+
+    p.name_products(&app, Some(vec!["Other:Tool ".into()]))
+        .unwrap();
+    let s = p.check(None, QUIET).unwrap();
+    let found = s.app(&app).unwrap();
+    assert_eq!(found.products, ["other:tool"]);
+    assert!(matches!(
+        found.verdict("1"),
+        Verdict::Flawed {
+            sure: 1,
+            exploited: true,
+            ..
+        }
+    ));
+    // The newest one, which is not here yet, is known to be better.
+    assert_eq!(found.better("1"), Some("2"));
+    assert!(p.view().unwrap().apps[0].flaws.is_some());
+
+    // A day has not gone by; one application asked for by itself is always asked for.
+    let before = *asked.lock().unwrap();
+    p.check(None, QUIET).unwrap();
+    assert_eq!(*asked.lock().unwrap(), before);
+    p.check(Some(&app), QUIET).unwrap();
+    assert!(*asked.lock().unwrap() > before);
+
+    assert!(p.name_products(&app, Some(vec!["tool".into()])).is_err());
+    p.name_products(&app, Some(vec![])).unwrap();
+    let s = p.check(Some(&app), QUIET).unwrap();
+    assert_eq!(s.app(&app).unwrap().verdict("1"), Verdict::Unclear);
+
+    p.library.untrack(SourceKind::Winget, "tool").unwrap();
+    assert!(p.check(None, QUIET).unwrap().apps.is_empty());
+}

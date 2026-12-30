@@ -1,11 +1,13 @@
 //! The library: a table of its applications, and a page for each with its versions and what
 //! is known of them.
 
+use applib_types::flaws::{AppFlaws, Verdict};
 use applib_types::{AppView, Held, Info, Media, Packaged, Role, SourceKind, Status, VariantView};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
+use crate::security::{self, CheckAll, Flaws, Mark};
 use crate::table::Heading;
 use crate::{Ctx, Doing, Icon, api, ctx, job, size, when};
 
@@ -43,6 +45,7 @@ enum Column {
     Versions,
     Size,
     Status,
+    Security,
     Downloaded,
     Source,
 }
@@ -61,6 +64,9 @@ struct Line {
     status: Status,
     /// The newest version of a variant cannot be installed from what is here alone.
     needs_internet: bool,
+    security: Verdict,
+    /// Older versions with known flaws, and whether one is used in attacks.
+    older: (usize, bool),
     downloaded: String,
 }
 
@@ -80,6 +86,8 @@ impl Line {
             versions: held().count(),
             size: held().map(|h| h.media.size()).sum(),
             status: overall(&a.variants),
+            security: security::newest(&a),
+            older: security::older(&a),
             needs_internet: a
                 .variants
                 .iter()
@@ -136,6 +144,14 @@ fn List() -> impl IntoView {
             Column::Versions => list.sort_by_key(|l| l.versions),
             Column::Size => list.sort_by_key(|l| l.size),
             Column::Status => list.sort_by_key(|l| rank(l.status)),
+            Column::Security => {
+                // A flawed older version comes after a flawed newest one, and before the rest.
+                list.sort_by_key(|l| {
+                    let own = l.security.rank();
+                    let rest = own > 2 && l.older.0 == 0;
+                    (rest, own, std::cmp::Reverse((l.older.1, l.older.0)))
+                });
+            }
             Column::Downloaded => list.sort_by(|a, b| a.downloaded.cmp(&b.downloaded)),
             Column::Source => list.sort_by_key(|l| l.source.label().to_lowercase()),
         }
@@ -162,6 +178,7 @@ fn List() -> impl IntoView {
                 <input type="search" placeholder="Filter by name, vendor or id" aria-label="Filter the library"
                     prop:value=move || filter.get()
                     on:input=move |e| filter.set(event_target_value(&e))/>
+                <CheckAll/>
             </div>
             <div class="table">
                 <table class="open">
@@ -173,6 +190,7 @@ fn List() -> impl IntoView {
                         <Heading sort by=Column::Versions text="Versions" last=true/>
                         <Heading sort by=Column::Size text="Size" last=true/>
                         <Heading sort by=Column::Status text="Status"/>
+                        <Show when=move || security::on(c)><Heading sort by=Column::Security text="Security"/></Show>
                         <Heading sort by=Column::Downloaded text="Downloaded" last=true/>
                         <Heading sort by=Column::Source text="Source"/>
                     </tr></thead>
@@ -201,6 +219,13 @@ fn List() -> impl IntoView {
                                                 <small class="online" title="Its installer, or something it needs, is not in the library">"Needs internet"</small>
                                             })}
                                         </td>
+                                        {security::on(c).then(|| view! { <td class="status"><Mark verdict=l.security.clone()/>
+                                            {(l.older.0 > 0).then(|| view! {
+                                                <small class="bad">{match l.older {
+                                                    (n, true) => format!("Older versions with flaws: {n}, used in attacks"),
+                                                    (n, false) => format!("Older versions with flaws: {n}"),
+                                                }}</small>
+                                            })}</td> })}
                                         <td class="number">{l.downloaded.clone()}</td>
                                         <td>{l.source.label()}</td>
                                     </tr>
@@ -208,7 +233,7 @@ fn List() -> impl IntoView {
                             }
                         </For>
                         <Show when=move || lines.with(Vec::is_empty)>
-                            <tr><td colspan="9">"Nothing matches the filter."</td></tr>
+                            <tr><td colspan="10">"Nothing matches the filter."</td></tr>
                         </Show>
                     </tbody>
                 </table>
@@ -258,10 +283,11 @@ fn Application(a: AppView) -> impl IntoView {
         });
     });
     let id = app.id.clone();
+    let (flaws, known) = (a.flaws.clone(), a.flaws);
     let details = move || {
         let f = folder.get()?;
         let h = held.iter().find(|h| h.folder == f)?.clone();
-        Some(view! { <Version source id=id.clone() h info/> })
+        Some(view! { <Version source id=id.clone() h info flaws=flaws.clone()/> })
     };
     view! {
         <section class="page wide">
@@ -276,7 +302,7 @@ fn Application(a: AppView) -> impl IntoView {
             {move || info.with(|i| i.as_ref().and_then(|i| i.description.clone()))
                 .map(|d| view! { <Long text=d/> })}
 
-            {a.variants.into_iter().map(|v| view! { <Versions source id=app.id.clone() v folder/> }).collect_view()}
+            {a.variants.into_iter().map(|v| view! { <Versions source id=app.id.clone() v folder flaws=known.clone()/> }).collect_view()}
             {details}
 
             <h2>"Remove"</h2>
@@ -316,8 +342,10 @@ fn Versions(
     id: String,
     v: VariantView,
     folder: RwSignal<Option<String>>,
+    flaws: Option<AppFlaws>,
 ) -> impl IntoView {
     let c = ctx();
+    let checks = security::on(c);
     let title = match source {
         SourceKind::Choco => "Versions".to_string(),
         SourceKind::Winget => format!("Versions, {}", v.variant.label()),
@@ -351,6 +379,7 @@ fn Versions(
                             c.get(source, &id, &variant, &version).await;
                         });
                     }>"Download"</button></td>
+                    {checks.then(|| view! { <td></td> })}
                 </tr>
             }
         });
@@ -365,6 +394,10 @@ fn Versions(
             let (m, f) = (h.media.clone(), h.folder.clone());
             let (f1, f2) = (f.clone(), f.clone());
             let online = !m.needs_internet.is_empty();
+            let verdict = checks.then(|| {
+                let known = flaws.as_ref();
+                known.map_or(Verdict::NotChecked, |k| k.verdict(&m.version))
+            });
             view! {
                 <tr on:click=move |_| folder.set(Some(f.clone()))
                     class:picked=move || folder.with(|p| p.as_ref() == Some(&f1))>
@@ -376,6 +409,7 @@ fn Versions(
                     <td class="number">{when(&m.downloaded_at)}</td>
                     <td>{m.downloaded_by.clone()}</td>
                     <td class:bad=online>{if online { "Needs internet" } else { "Complete" }}</td>
+                    {verdict.map(|verdict| view! { <td><Mark verdict/></td> })}
                 </tr>
             }
         })
@@ -388,6 +422,7 @@ fn Versions(
                 <thead><tr>
                     <th>"Version"</th><th>"Installer file"</th><th>"Size"</th>
                     <th>"Downloaded"</th><th>"By"</th><th>"Files"</th>
+                    {checks.then(|| view! { <th>"Security"</th> })}
                 </tr></thead>
                 <tbody>{offer}{rows}</tbody>
             </table>
@@ -398,9 +433,18 @@ fn Versions(
 
 /// All that is known of one version: from its record, and from the source's description.
 #[component]
-fn Version(source: SourceKind, id: String, h: Held, info: RwSignal<Option<Info>>) -> impl IntoView {
+fn Version(
+    source: SourceKind,
+    id: String,
+    h: Held,
+    info: RwSignal<Option<Info>>,
+    flaws: Option<AppFlaws>,
+) -> impl IntoView {
     let c = ctx();
     let m: Media = h.media;
+    let security = security::on(c).then(|| {
+        view! { <Flaws source id=id.clone() version=m.version.clone() known=flaws/> }
+    });
     let folder = h.folder.clone();
     let adtwrap = c
         .state
@@ -479,6 +523,7 @@ fn Version(source: SourceKind, id: String, h: Held, info: RwSignal<Option<Info>>
                 view! { {sections}{notes} }
             })}
         </div>
+        {security}
         <h2>"Files"</h2>
         <div class="table">
             <table>
@@ -492,7 +537,7 @@ fn Version(source: SourceKind, id: String, h: Held, info: RwSignal<Option<Info>>
 
 /// A web address that opens in the user's own browser.
 #[component]
-fn Link(url: String) -> impl IntoView {
+pub fn Link(url: String, #[prop(optional)] text: Option<String>) -> impl IntoView {
     let c = ctx();
     let to = url.clone();
     view! {
@@ -502,7 +547,7 @@ fn Link(url: String) -> impl IntoView {
                 let r: Result<(), String> = api::call("open_link", json!({ "url": url })).await;
                 if let Err(e) = r { c.fail(e) }
             });
-        }>{url}</button>
+        }>{text.unwrap_or(url)}</button>
     }
 }
 

@@ -12,6 +12,7 @@ These are the connections it makes, and what starts them:
 | look at search results, add an application or scan | `cdn.winget.microsoft.com` and the addresses that the WinGet manifest or the Chocolatey package names for icons | the package id, and a request for the picture |
 | scan for newer versions | WinGet's source and `community.chocolatey.org` | the ids of the applications in the library |
 | download | WinGet's source, `community.chocolatey.org` and its download servers, and the publisher's server that the package names | the package id and version |
+| check for security flaws, which is off until you turn it on in the settings | `services.nvd.nist.gov`, `api.osv.dev` and `www.cisa.gov` | to NVD the names of the applications, or the product names chosen for them, and the key in `NVD_API_KEY` if you have set one; to OSV the address of the source code on GitHub and the versions; to CISA nothing |
 | use a library on a file share | that share | the installers and the records below |
 | open a link in an application's page | your browser opens it | |
 
@@ -21,8 +22,8 @@ version where it connects by itself. A proxy set in Windows is used.
 ## What is kept
 
 - **In the library folder**, for everyone who can read it: the installers, where they came from,
-  and your Windows user name and computer name with the time, for each download and for the last
-  scan.
+  and your Windows user name and computer name with the time, for each download, for the last
+  scan and for the last security check.
 - **On your computer:** settings in `%APPDATA%\ApplicationLibrary`, unfinished downloads in
   `%LOCALAPPDATA%\ApplicationLibrary`, and the window's own data in
   `%LOCALAPPDATA%\se.selle3d.applicationlibrary`. Uninstalling leaves these; delete the folders to
