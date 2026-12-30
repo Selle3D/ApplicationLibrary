@@ -11,7 +11,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use applib_types::flaws::{Flaw, VersionFlaws};
+use applib_types::flaws::{AppFlaws, Flaw, Reporter, VersionFlaws};
 use serde::Deserialize;
 
 use crate::{Error, Result, net};
@@ -22,6 +22,9 @@ const KEV: &str =
     "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 /// Two thousand reports are some tens of megabytes.
 const MOST: u64 = 256 << 20;
+/// So NVD's answers get this long, as long as something keeps coming.
+const WHOLE: Duration = Duration::from_secs(15 * 60);
+const STALLED: Duration = Duration::from_secs(60);
 
 /// How the reports are fetched.
 pub trait Web: Send + Sync {
@@ -49,6 +52,18 @@ impl Internet {
     }
 }
 
+/// Lets a long answer take the time it needs, and gives up on one that has stopped.
+fn unhurried<B>(
+    ask: ureq::RequestBuilder<B>,
+    whole: Duration,
+    stalled: Duration,
+) -> ureq::RequestBuilder<B> {
+    ask.config()
+        .timeout_recv_body(Some(whole))
+        .timeout_per_read(Some(stalled))
+        .build()
+}
+
 fn body(
     answer: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<Vec<u8>> {
@@ -68,7 +83,7 @@ impl Web for Internet {
         let mut again = 0;
         loop {
             Self::turn(if key.is_some() { 50 } else { 5 });
-            let mut ask = net::agent(url, false).get(url);
+            let mut ask = unhurried(net::agent(url, false).get(url), WHOLE, STALLED);
             if let Some(key) = &key {
                 ask = ask.header("apiKey", key.trim());
             }
@@ -112,6 +127,37 @@ pub struct Reports {
     pub candidates: Vec<String>,
     pub problems: Vec<String>,
     pub versions: Vec<VersionFlaws>,
+    /// Those that did not answer everything they were asked.
+    pub silent: Vec<Reporter>,
+}
+
+impl Reports {
+    fn failed(&mut self, who: Reporter, why: &Error) {
+        self.problems.push(format!("{}: {why}", who.as_str()));
+        if !self.silent.contains(&who) {
+            self.silent.push(who);
+        }
+    }
+
+    /// Keeps what was found `before` by those that did not answer now.
+    pub fn keep(&mut self, before: &AppFlaws) {
+        if self.silent.contains(&Reporter::Nvd) && self.products.is_empty() {
+            self.products.clone_from(&before.products);
+            for c in &before.candidates {
+                if !self.candidates.contains(c) {
+                    self.candidates.push(c.clone());
+                }
+            }
+        }
+        for v in &mut self.versions {
+            for old in before.of(&v.version) {
+                if old.from.iter().any(|r| self.silent.contains(r)) {
+                    add(&mut v.flaws, old.clone());
+                }
+            }
+            worst_first(&mut v.flaws);
+        }
+    }
 }
 
 /// The ids of the flaws CISA knows to be used in attacks.
@@ -149,15 +195,24 @@ pub fn look(web: &dyn Web, asked: &Asked<'_>, exploited: &HashSet<String>) -> Re
     };
     let known = nvd::look(web, asked, &mut r);
     osv::look(web, asked, &known, &mut r);
-    for v in &mut r.versions {
+    mark(&mut r.versions, exploited);
+    r
+}
+
+/// Tells which flaws are used in attacks.
+pub fn mark(versions: &mut [VersionFlaws], exploited: &HashSet<String>) {
+    for v in versions {
         for f in &mut v.flaws {
             f.exploited = exploited.contains(&f.id);
         }
-        v.flaws.sort_by(|a, b| {
-            (b.sure, b.exploited, b.score, &b.id).cmp(&(a.sure, a.exploited, a.score, &a.id))
-        });
+        worst_first(&mut v.flaws);
     }
-    r
+}
+
+fn worst_first(flaws: &mut [Flaw]) {
+    flaws.sort_by(|a, b| {
+        (b.sure, b.exploited, b.score, &b.id).cmp(&(a.sure, a.exploited, a.score, &a.id))
+    });
 }
 
 /// Adds a flaw, or what this report knows more of one that is there.
@@ -165,6 +220,7 @@ fn add(flaws: &mut Vec<Flaw>, new: Flaw) {
     match flaws.iter_mut().find(|f| f.id == new.id) {
         Some(f) => {
             f.sure |= new.sure;
+            f.exploited |= new.exploited;
             f.score = f.score.or(new.score);
             for from in new.from {
                 if !f.from.contains(&from) {

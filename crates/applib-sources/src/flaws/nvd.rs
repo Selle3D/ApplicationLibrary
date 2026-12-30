@@ -347,10 +347,10 @@ fn slugs(name: &str, publisher: &str) -> Vec<String> {
     all
 }
 
-/// Whether a vendor in NVD is who publishes the program, or the program's own project.
-fn vendor_is(vendor: &str, product: &str, publisher: &str) -> bool {
-    let (v, p, by) = (bare(vendor), bare(product), bare(publisher));
-    v == p || (v.len() >= 3 && by.starts_with(&v)) || (by.len() >= 3 && v.starts_with(&by))
+/// Whether a vendor in NVD is who publishes the program.
+fn vendor_is(vendor: &str, publisher: &str) -> bool {
+    let (v, by) = (bare(vendor), bare(publisher));
+    (v.len() >= 3 && by.starts_with(&v)) || (by.len() >= 3 && v.starts_with(&by))
 }
 
 /// The products of the reports that `keep` takes, the most often named first.
@@ -405,18 +405,26 @@ pub fn look(web: &dyn Web, asked: &Asked<'_>, r: &mut Reports) -> HashMap<String
         r.products = chosen.to_vec();
         for p in chosen {
             match named(web, p) {
+                // Also what a name that is not written as in NVD gives.
+                Ok(found) if found.is_empty() => {
+                    r.problems.push(format!("NVD has no reports of {p}"));
+                }
                 Ok(found) => all.extend(found),
-                Err(e) => r.problems.push(format!("NVD: {e}")),
+                Err(e) => r.failed(Reporter::Nvd, &e),
             }
         }
     } else {
         for slug in slugs(&name, asked.publisher) {
             match named(web, &format!("*:{slug}")) {
                 Ok(found) => {
-                    r.products =
-                        products(&found, |v, p| p == slug && vendor_is(v, p, asked.publisher));
                     // What is left of a name without its first word may be anything: Studio.
-                    if !r.products.is_empty() || slug == self::slug(&name) {
+                    let whole = slug == self::slug(&name);
+                    r.products = products(&found, |v, p| {
+                        // The program's own project, such as `putty:putty`, by its whole name.
+                        let own = whole && bare(v) == bare(p);
+                        p == slug && (own || vendor_is(v, asked.publisher))
+                    });
+                    if !r.products.is_empty() || whole {
                         r.candidates.extend(products(&found, |_, p| p == slug));
                     }
                     all = found;
@@ -425,7 +433,7 @@ pub fn look(web: &dyn Web, asked: &Asked<'_>, r: &mut Reports) -> HashMap<String
                     }
                 }
                 Err(e) => {
-                    r.problems.push(format!("NVD: {e}"));
+                    r.failed(Reporter::Nvd, &e);
                     break;
                 }
             }
@@ -435,7 +443,7 @@ pub fn look(web: &dyn Web, asked: &Asked<'_>, r: &mut Reports) -> HashMap<String
         for name in also_called(&all, &r.products) {
             match named(web, &name) {
                 Ok(found) => all.extend(found),
-                Err(e) => r.problems.push(format!("NVD: {e}")),
+                Err(e) => r.failed(Reporter::Nvd, &e),
             }
             r.candidates.push(name.clone());
             r.products.push(name);
@@ -454,7 +462,7 @@ pub fn look(web: &dyn Web, asked: &Asked<'_>, r: &mut Reports) -> HashMap<String
     let telling = bare(&name).len() >= 4;
     let written = if telling {
         mentioned(web, &name).unwrap_or_else(|e| {
-            r.problems.push(format!("NVD: {e}"));
+            r.failed(Reporter::Nvd, &e);
             Vec::new()
         })
     } else {
@@ -469,7 +477,7 @@ pub fn look(web: &dyn Web, asked: &Asked<'_>, r: &mut Reports) -> HashMap<String
     }));
     r.candidates.extend(products(&written, |v, p| {
         let p = bare(p);
-        p.contains(&wanted) || (vendor_is(v, "", asked.publisher) && wanted.contains(&p))
+        p.contains(&wanted) || (vendor_is(v, asked.publisher) && wanted.contains(&p))
     }));
     let mut seen = Vec::new();
     r.candidates.retain(|c| {
@@ -486,9 +494,13 @@ pub fn look(web: &dyn Web, asked: &Asked<'_>, r: &mut Reports) -> HashMap<String
         {
             continue;
         }
+        let subject = says::subject(cve.text(), &name, asked.publisher);
         for v in &mut r.versions {
             match says::affected(cve.text(), &name, &v.version) {
-                Some(true) => add(&mut v.flaws, cve.flaw(true)),
+                Some(true) => {
+                    let sure = says::surely(cve.text(), &name, &v.version, subject);
+                    add(&mut v.flaws, cve.flaw(sure));
+                }
                 None if cve.day() >= asked.recent => add(&mut v.flaws, cve.flaw(false)),
                 _ => {}
             }

@@ -65,6 +65,10 @@ pub struct VersionFlaws {
     pub flaws: Vec<Flaw>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// What was found for one application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppFlaws {
@@ -85,6 +89,10 @@ pub struct AppFlaws {
     /// Why the answer is not whole; empty when it is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
+    /// NVD or OSV did not answer, so it is worth asking again soon. A record from before this
+    /// was kept does not tell.
+    #[serde(default = "yes")]
+    pub unanswered: bool,
     /// The versions kept, and the newest one the last scan found.
     #[serde(default)]
     pub versions: Vec<VersionFlaws>,
@@ -148,6 +156,7 @@ impl AppFlaws {
             by_hand: false,
             candidates: Vec::new(),
             problems: Vec::new(),
+            unanswered: false,
             versions: Vec::new(),
         }
     }
@@ -254,6 +263,7 @@ mod tests {
             by_hand: false,
             candidates: vec![],
             problems: vec![],
+            unanswered: false,
             versions: versions
                 .into_iter()
                 .map(|(v, flaws)| VersionFlaws {

@@ -71,7 +71,7 @@ pub fn look(
             let found = match ask(web, repo, &v.version) {
                 Ok(f) => f,
                 Err(e) => {
-                    r.problems.push(format!("OSV: {e}"));
+                    r.failed(Reporter::Osv, &e);
                     return;
                 }
             };
@@ -103,7 +103,9 @@ pub fn look(
                             .and_then(|p| p.get(..10))
                             .map(String::from),
                         exploited: false,
-                        sure: says == Some(true),
+                        // It is of the program's own repository.
+                        sure: says == Some(true)
+                            && says::surely(&one.details, &name, &v.version, true),
                         from: vec![Reporter::Osv],
                     },
                 );

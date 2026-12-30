@@ -317,3 +317,138 @@ fn flaws_are_looked_for_in_every_version_kept() {
     p.library.untrack(SourceKind::Winget, "tool").unwrap();
     assert!(p.check(None, QUIET).unwrap().apps.is_empty());
 }
+
+type Once = Box<dyn FnOnce() + Send>;
+
+/// As [`Reported`], but it can be cut off, and something can happen while it is asked.
+#[derive(Clone, Default)]
+struct Shaky {
+    down: std::sync::Arc<Mutex<bool>>,
+    cisa_down: std::sync::Arc<Mutex<bool>>,
+    asked: std::sync::Arc<Mutex<usize>>,
+    meanwhile: std::sync::Arc<Mutex<Option<Once>>>,
+}
+
+impl applib_sources::flaws::Web for Shaky {
+    fn get(&self, url: &str) -> applib_sources::Result<Vec<u8>> {
+        if let Some(f) = self.meanwhile.lock().unwrap().take() {
+            f();
+        }
+        let cisa = url.contains("cisa.gov") && *self.cisa_down.lock().unwrap();
+        if cisa || *self.down.lock().unwrap() {
+            return Err(SourceError::Other("no answer".into()));
+        }
+        let asked = self.asked.clone();
+        Reported { asked }.get(url)
+    }
+    fn post(&self, _: &str, _: &str) -> applib_sources::Result<Vec<u8>> {
+        Ok(b"{}".to_vec())
+    }
+}
+
+/// A library with `tool`, set to a product with a flaw, and `other`.
+fn checked() -> (tempfile::TempDir, Program, Shaky, App) {
+    let source = Fake::new(SourceKind::Winget, &[("tool", &["1"]), ("other", &["1"])]);
+    let (tmp, mut p) = program(vec![source]);
+    let web = Shaky::default();
+    p.web = Box::new(web.clone());
+    for id in ["tool", "other"] {
+        p.add(SourceKind::Winget, id, &wish("1"), QUIET).unwrap();
+    }
+    let app = p.app(SourceKind::Winget, "tool").unwrap();
+    p.name_products(&app, Some(vec!["other:tool".into()]))
+        .unwrap();
+    p.check(None, QUIET).unwrap();
+    (tmp, p, web, app)
+}
+
+#[test]
+fn a_check_without_an_answer_keeps_what_was_found() {
+    use applib_types::flaws::Verdict;
+    let (_tmp, p, web, app) = checked();
+    let before = p.library.security().unwrap().unwrap();
+    let before = before.app(&app).unwrap();
+    assert!(matches!(
+        before.verdict("1"),
+        Verdict::Flawed {
+            sure: 1,
+            exploited: true,
+            ..
+        }
+    ));
+    *web.down.lock().unwrap() = true;
+    let s = p.check(Some(&app), QUIET).unwrap();
+    let now = s.app(&app).unwrap();
+    assert_eq!(now.versions, before.versions);
+    assert!(!now.problems.is_empty());
+}
+
+#[test]
+fn a_product_changed_during_a_check_is_not_changed_back() {
+    let (_tmp, p, web, app) = checked();
+    let library = Library::open(p.library.root()).unwrap();
+    let theirs = app.clone();
+    *web.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        library
+            .update_security(|all| {
+                let mut a = all.app(&theirs).cloned().unwrap();
+                a.products = vec!["right:tool".into()];
+                a.versions.clear();
+                all.put(a);
+            })
+            .unwrap();
+    }));
+    let s = p.check(Some(&app), QUIET).unwrap();
+    assert_eq!(s.app(&app).unwrap().products, ["right:tool"]);
+}
+
+#[test]
+fn a_record_that_does_not_read_does_not_lose_its_product() {
+    let (_tmp, p, _, app) = checked();
+    let record = p.library.root().join(".applib/apps/winget.tool.json");
+    let whole = std::fs::read(&record).unwrap();
+    std::fs::write(&record, "{").unwrap();
+    let other = p.app(SourceKind::Winget, "other").unwrap();
+    p.check(Some(&other), QUIET).unwrap();
+    std::fs::write(&record, whole).unwrap();
+    let s = p.library.security().unwrap().unwrap();
+    assert_eq!(s.app(&app).unwrap().products, ["other:tool"]);
+}
+
+#[test]
+fn only_who_did_not_answer_is_asked_again() {
+    use applib_types::flaws::Verdict;
+    let (_tmp, p, web, app) = checked();
+    let other = p.app(SourceKind::Winget, "other").unwrap();
+    let asked = || *web.asked.lock().unwrap();
+    // NVD has no "App other", and will not have it in an hour either.
+    let s = p.library.security().unwrap().unwrap();
+    assert_eq!(s.app(&other).unwrap().verdict("1"), Verdict::Unclear);
+    let before = asked();
+    p.check(None, QUIET).unwrap();
+    assert_eq!(asked(), before);
+
+    // Without CISA nothing is known of attacks, but NVD has answered.
+    p.name_products(&app, Some(vec!["other:tool".into()]))
+        .unwrap();
+    *web.cisa_down.lock().unwrap() = true;
+    let attacked = |s: &applib_types::flaws::Security| s.app(&app).unwrap().of("1")[0].exploited;
+    let s = p.check(None, QUIET).unwrap();
+    assert!(!attacked(&s));
+    let before = asked();
+    p.check(None, QUIET).unwrap();
+    assert_eq!(asked(), before);
+    *web.cisa_down.lock().unwrap() = false;
+    let s = p.check(None, QUIET).unwrap();
+    assert_eq!(asked(), before);
+    assert!(attacked(&s));
+    assert!(s.app(&app).unwrap().problems.is_empty());
+
+    // NVD itself is asked again when it did not answer.
+    *web.down.lock().unwrap() = true;
+    p.check(Some(&app), QUIET).unwrap();
+    *web.down.lock().unwrap() = false;
+    let s = p.check(None, QUIET).unwrap();
+    assert!(asked() > before);
+    assert!(s.app(&app).unwrap().problems.is_empty());
+}

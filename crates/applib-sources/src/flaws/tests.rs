@@ -188,6 +188,62 @@ fn a_name_cut_short_offers_nobody_elses() {
 }
 
 #[test]
+fn a_name_cut_short_is_only_its_publishers() {
+    let web = Fake::new(vec![(
+        "%3A%2A%3Astudio&",
+        nvd(vec![cve("CVE-1", "x", below("studio:studio", "99"))]),
+    )]);
+    let r = run(&web, "OBS Studio", "OBS Project", None, &["31.0"]);
+    assert!(r.products.is_empty(), "{:?}", r.products);
+    assert_eq!(ids(&r, 0), []);
+
+    // By its whole name it is the program's own project.
+    let web = Fake::new(vec![(
+        "%3Aputty&",
+        nvd(vec![cve("CVE-1", "x", below("putty:putty", "0.80"))]),
+    )]);
+    let r = run(&web, "PuTTY", "Simon Tatham", None, &["0.70"]);
+    assert_eq!(r.products, ["putty:putty"]);
+}
+
+/// Answers once on this computer, a part at a time with a pause before each.
+fn slow(parts: usize, pause: Duration) -> String {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut s, _) = server.accept().unwrap();
+        let _ = s.read(&mut [0; 4096]);
+        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {parts}\r\n\r\n");
+        for _ in 0..parts {
+            std::thread::sleep(pause);
+            let _ = s.write_all(b"x");
+        }
+    });
+    url
+}
+
+#[test]
+fn a_slow_answer_is_waited_for_and_a_stopped_one_is_not() {
+    let ms = Duration::from_millis;
+    // As the program's own, which gives a whole answer a set time.
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_recv_body(Some(ms(300)))
+        .build()
+        .into();
+    let get = |url: &str| agent.get(url);
+    assert!(body(get(&slow(10, ms(100))).call()).is_err());
+    let long = Duration::from_secs(30);
+    let r = body(unhurried(get(&slow(10, ms(100))), long, long).call());
+    assert_eq!(r.unwrap().len(), 10);
+    let stopped = slow(1, ms(3000));
+    assert!(body(unhurried(get(&stopped), long, ms(300)).call()).is_err());
+    // Thirty megabytes at two megabits a second.
+    assert!(WHOLE > Duration::from_secs(120));
+}
+
+#[test]
 fn an_unclear_name_is_left_to_choose() {
     let answers = || {
         vec![
@@ -312,6 +368,16 @@ fn no_answer_is_never_none_known() {
         "{:?}",
         r.problems
     );
+}
+
+#[test]
+fn a_chosen_product_nvd_does_not_know_is_told() {
+    let typo = ["7zip:7-zip".to_string()];
+    let web = Fake::new(vec![]);
+    let r = run(&web, "7-Zip", "Igor Pavlov", Some(&typo), &["24.07"]);
+    assert_eq!(r.problems, ["NVD has no reports of 7zip:7-zip"]);
+    // It did answer, so nothing from before is kept.
+    assert!(r.silent.is_empty());
 }
 
 /// `cargo test -p applib-sources -- --ignored reported`
