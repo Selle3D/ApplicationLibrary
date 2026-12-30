@@ -11,6 +11,10 @@ All notable changes to Application Library are listed here. The format follows
   CISA's list of exploited flaws, in the window and as `applib vulnerabilities`. It is off until it is
   turned on in *Settings > Security*.
 
+### Changed
+
+- A right click offers only what is of use in the window: refresh, and editing of text.
+
 ## [0.1.0] - 2026-12-30
 
 The first version.
