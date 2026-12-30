@@ -7,8 +7,6 @@ yanked = "deny"
 ignore = [
     # Finished rather than broken; the window's Leptos still depends on it.
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, with no known vulnerability; pulled in by leptos" },
-    # No safe upgrade; a different YAML reader is needed to be rid of it.
-    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is unmaintained, with no known vulnerability; pulled in by serde_yaml_ng, which reads WinGet manifests" },
 ]
 
 [licenses]

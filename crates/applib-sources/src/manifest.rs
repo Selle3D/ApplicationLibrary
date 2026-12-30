@@ -1,12 +1,50 @@
 //! What a WinGet manifest tells a packager, ready to be shown.
 
 use applib_types::{Info, Section};
-use serde_yaml_ng::Value;
+use saphyr::{ScalarStyle, Yaml, YamlLoader};
+use saphyr_parser::Parser;
+use serde_json::Value;
+
+/// A manifest's values as they are written: `1.10` is a version and `001` a file extension, and
+/// both would lose digits as numbers.
+fn read(yaml: &str) -> Option<Value> {
+    let mut loader = YamlLoader::<Yaml>::default();
+    loader.early_parse(false);
+    // A manifest that names a field twice is still shown, with the last of the two.
+    loader.allow_duplicate_keys(true);
+    let yaml = yaml.trim_start_matches('\u{feff}');
+    Parser::new_from_str(yaml).load(&mut loader, true).ok()?;
+    if loader.error().is_some() {
+        return None;
+    }
+    loader.into_documents().first().map(value)
+}
+
+fn value(node: &Yaml) -> Value {
+    match node {
+        Yaml::Representation(s, ScalarStyle::Plain, _) => match s.as_ref() {
+            "" | "~" | "null" | "Null" | "NULL" => Value::Null,
+            "true" | "True" | "TRUE" => Value::Bool(true),
+            "false" | "False" | "FALSE" => Value::Bool(false),
+            s => Value::String(s.into()),
+        },
+        Yaml::Representation(s, ..) => Value::String(s.to_string()),
+        Yaml::Sequence(all) => all.iter().map(value).collect(),
+        Yaml::Mapping(all) => Value::Object(
+            all.iter()
+                .filter_map(|(k, v)| match k {
+                    Yaml::Representation(k, ..) => Some((k.to_string(), value(v))),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        _ => Value::Null,
+    }
+}
 
 fn text(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.trim().to_string()),
-        Value::Number(n) => Some(n.to_string()),
         Value::Bool(b) => Some(if *b { "Yes" } else { "No" }.into()),
         _ => None,
     }
@@ -14,7 +52,7 @@ fn text(v: &Value) -> Option<String> {
 }
 
 fn list(v: &Value) -> Option<String> {
-    let all: Vec<_> = v.as_sequence()?.iter().filter_map(text).collect();
+    let all: Vec<_> = v.as_array()?.iter().filter_map(text).collect();
     (!all.is_empty()).then(|| all.join(", "))
 }
 
@@ -31,7 +69,7 @@ fn words(s: &str) -> String {
 }
 
 pub fn info(yaml: &str) -> Option<Info> {
-    let m: Value = serde_yaml_ng::from_str(yaml).ok()?;
+    let m: Value = read(yaml)?;
     let installer = &m["Installers"][0];
     // What all installers have in common may stand once, above them.
     let of = |key: &str| match &installer[key] {
@@ -43,7 +81,7 @@ pub fn info(yaml: &str) -> Option<Info> {
     let entries = of("AppsAndFeaturesEntries");
     let entry = |key: &str| {
         let mut all: Vec<_> = entries
-            .as_sequence()?
+            .as_array()?
             .iter()
             .filter_map(|e| text(&e[key]))
             .collect();
@@ -51,7 +89,7 @@ pub fn info(yaml: &str) -> Option<Info> {
         (!all.is_empty()).then(|| all.join(", "))
     };
     let needs = of("Dependencies");
-    let packages = needs["PackageDependencies"].as_sequence().map(|all| {
+    let packages = needs["PackageDependencies"].as_array().map(|all| {
         let ids: Vec<_> = all
             .iter()
             .filter_map(|p| text(&p["PackageIdentifier"]))
@@ -72,14 +110,14 @@ pub fn info(yaml: &str) -> Option<Info> {
         ("Copyright", top("Copyright")),
         ("Release notes", top("ReleaseNotesUrl")),
     ];
-    for d in m["Documentations"].as_sequence().into_iter().flatten() {
+    for d in m["Documentations"].as_array().into_iter().flatten() {
         about.push(("Documentation", text(&d["DocumentUrl"])));
     }
     about.push(("Tags", list(&m["Tags"])));
 
     let codes = of("ExpectedReturnCodes");
     let codes: Vec<(String, String)> = codes
-        .as_sequence()
+        .as_array()
         .into_iter()
         .flatten()
         .filter_map(|c| {
@@ -185,5 +223,31 @@ Installers:
         assert_eq!(fact(1, "Tags"), Some("zip, rar"));
         assert_eq!(fact(2, "3010"), Some("reboot required to finish"));
         assert_eq!(info("[not: {closed"), None);
+    }
+
+    #[test]
+    fn values_are_shown_as_they_are_written() {
+        let m = read(
+            "\u{feff}V: 1.10\nE:\n- 001\n- 7z\nQ: 'true'\nB: true\nN: ~\nG:\nD: 2026-06-20\nT: 1\nT: 2\n",
+        )
+        .unwrap();
+        assert_eq!(text(&m["V"]).as_deref(), Some("1.10"));
+        assert_eq!(list(&m["E"]).as_deref(), Some("001, 7z"));
+        assert_eq!(text(&m["Q"]).as_deref(), Some("true"));
+        assert_eq!(text(&m["B"]).as_deref(), Some("Yes"));
+        assert_eq!((text(&m["N"]), text(&m["G"])), (None, None));
+        assert_eq!(text(&m["D"]).as_deref(), Some("2026-06-20"));
+        assert_eq!(text(&m["T"]).as_deref(), Some("2"));
+    }
+
+    /// A few lines that would unfold to billions of values are refused, and at once.
+    #[test]
+    fn a_manifest_that_unfolds_without_end_is_refused() {
+        let mut bomb = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x]\n");
+        for i in 1..12 {
+            let again = vec![format!("*a{}", i - 1); 9].join(", ");
+            bomb += &format!("a{i}: &a{i} [{again}]\n");
+        }
+        assert_eq!(read(&bomb), None);
     }
 }
