@@ -71,6 +71,10 @@ that it has none. The application's page gives the reason:
 - **NVD has no product of this name**, or **It is not clear which product in NVD it is:** click **Change**
   and tick the right product, or choose *Not in NVD* if it is not there. See
   [Which product it is](security-flaws.md#which-product-it-is).
+- **Somebody chose that NVD does not have it:** *Not in NVD* was chosen for the application. It stays at
+  *Could not be checked* unless a flaw is found in another way, as there is no product in NVD to go by. Nothing
+  more needs to be done. If NVD has it after all, click **Change** and tick the right product, or
+  **Match automatically**.
 - **NVD, OSV or CISA could not be reached:** check again later. NVD limits how much is asked, and a
   [free key](security-flaws.md#how-long-it-takes) helps. A firewall must let through
   `services.nvd.nist.gov`, `api.osv.dev` and `www.cisa.gov`.
