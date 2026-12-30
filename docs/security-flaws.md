@@ -34,6 +34,10 @@ the publisher, and shows what it found on the application's page. When it says *
 or has matched the wrong product, click **Change** and tick the right one. Tick more than one if NVD
 has the program under several names, or choose *Not in NVD*.
 
+*Not in NVD* stops the guessing, but the version still says *Could not be checked* unless a flaw is
+found in another way: without a product in NVD, finding nothing tells too little to say *None known*. The application's
+page then gives the reason *Somebody chose that NVD does not have it*.
+
 The choice is kept in the library and applies to everyone who uses it.
 
 ## How long it takes
