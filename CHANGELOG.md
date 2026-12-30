@@ -3,9 +3,9 @@
 All notable changes to Application Library are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-30
 
-The first version, 0.1.0.
+The first version.
 
 ### Added
 

@@ -6,7 +6,7 @@ computer: the files are kept for packaging and deployment.
 
 ## Quick start
 
-Install the MSI, start *Application Library* and choose a folder. Several people can use the
+Install the MSI from the [latest release](https://github.com/Selle3D/ApplicationLibrary/releases/latest), start *Application Library* and choose a folder. Several people can use the
 same folder on a file share. Or from the command line:
 
 ```powershell
