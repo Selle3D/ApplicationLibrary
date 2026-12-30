@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use applib_types::flaws::Security;
 use applib_types::relpath::{folder_part, plain_name_problem, relative_path_problem};
 use applib_types::{App, Media, Scan, SourceKind, Variant, version};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -265,6 +266,21 @@ impl Library {
         f(&mut scan);
         self.write(&self.root.join(DIR).join("scan.json"), &scan)?;
         Ok(scan)
+    }
+
+    /// What is known of security flaws.
+    pub fn security(&self) -> Result<Option<Security>> {
+        self.read(&self.root.join(DIR).join("vulnerabilities.json"))
+    }
+
+    /// As [`Library::update_scan`], but one that does not read is left alone: it holds what
+    /// people chose.
+    pub fn update_security(&self, f: impl FnOnce(&mut Security)) -> Result<Security> {
+        let _turn = self.turn()?;
+        let mut all = self.security()?.unwrap_or_default();
+        f(&mut all);
+        self.write(&self.root.join(DIR).join("vulnerabilities.json"), &all)?;
+        Ok(all)
     }
 
     /// The folder of one version of a variant.

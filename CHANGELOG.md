@@ -3,6 +3,14 @@
 All notable changes to Application Library are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- A check for publicly reported security flaws in the versions in the library, against NVD, OSV and
+  CISA's list of exploited flaws, in the window and as `applib vulnerabilities`. It is off until it is
+  turned on in *Settings > Security*.
+
 ## [0.1.0] - 2026-12-30
 
 The first version.

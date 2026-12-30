@@ -5,6 +5,7 @@
 pub mod adtwrap;
 mod icons;
 mod scan;
+pub mod security;
 pub mod settings;
 mod when;
 
@@ -13,6 +14,7 @@ pub use icons::hit_icon;
 use std::path::{Path, PathBuf};
 
 use applib_core::{Library, Put, sha256_file};
+use applib_sources::flaws::{Internet, Web};
 use applib_sources::{Fetched, Order, Source, choco::Choco, winget::Winget};
 use applib_types::{
     App, AppView, FileEntry, Found, Held, Hit, Info, LibraryView, Media, SourceKind, Status, Step,
@@ -37,6 +39,8 @@ pub type Say<'a> = &'a (dyn Fn(Step) + Sync);
 pub struct Program {
     pub library: Library,
     sources: Vec<Box<dyn Source>>,
+    /// Where reported flaws are read.
+    web: Box<dyn Web>,
     /// Where downloads are made before they go to the library.
     staging: PathBuf,
 }
@@ -91,6 +95,7 @@ impl Program {
         Program {
             library,
             sources,
+            web: Box::new(Internet),
             staging,
         }
     }
@@ -237,6 +242,10 @@ impl Program {
             problems.push(e.to_string());
             None
         });
+        let security = self.library.security().unwrap_or_else(|e| {
+            problems.push(e.to_string());
+            None
+        });
         let results = scan.as_ref().map_or(&[][..], |s| &s.results);
         let mut views = Vec::new();
         for app in apps {
@@ -278,12 +287,18 @@ impl Program {
                     }
                 })
                 .collect();
-            views.push(AppView { app, variants });
+            let flaws = security.as_ref().and_then(|s| s.app(&app).cloned());
+            views.push(AppView {
+                app,
+                variants,
+                flaws,
+            });
         }
         Ok(LibraryView {
             root: self.library.root().display().to_string(),
             scanned_at: scan.as_ref().map(|s| s.at.clone()),
             scanned_by: scan.map(|s| s.by),
+            checked_at: security.map(|s| s.at).filter(|at| !at.is_empty()),
             apps: views,
             problems,
         })

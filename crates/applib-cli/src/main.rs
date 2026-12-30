@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use applib_app::{Error, Kept, Program, Result, adtwrap, search, settings, versions};
+use applib_app::{Error, Kept, Program, Result, adtwrap, search, security, settings, versions};
 use applib_core::Library;
+use applib_types::flaws::Verdict;
 use applib_types::{App, Arch, Kind, Scope, SourceKind, Status, Step, Variant, Wish};
 use clap::{Args, Parser, Subcommand};
 
@@ -76,6 +77,27 @@ enum Cmd {
     },
     /// Check the SHA-256 of every file in the library.
     Verify,
+    /// Look for reported security flaws in what is in the library (off unless turned on in
+    /// the window's Settings). Ends with 0 when none are known, 10 when there are some, and
+    /// 1 when something could not be checked.
+    Vulnerabilities {
+        /// Else every application.
+        id: Option<String>,
+        #[arg(long, requires = "id")]
+        source: Option<SourceKind>,
+        /// What NVD calls it, such as 7-zip:7-zip; can be given more than once. It is kept in
+        /// the library.
+        #[arg(long, value_name = "VENDOR:PRODUCT", requires = "id")]
+        product: Vec<String>,
+        /// NVD does not have it, whatever it may look like.
+        #[arg(long, requires = "id", conflicts_with = "product")]
+        not_in_nvd: bool,
+        /// Forget what was chosen, and guess.
+        #[arg(long, requires = "id", conflicts_with_all = ["product", "not_in_nvd"])]
+        guess: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Have adtwrap make a package of a version in the library (off unless turned on in
     /// the window's Settings).
     Adtwrap {
@@ -178,7 +200,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             kept(&open()?.add(source, &id, &wish, &say)?);
         }
         Cmd::List { json } => {
-            let view = open()?.view()?;
+            let mut view = open()?.view()?;
+            if !settings::load()?.vulnerabilities {
+                security::without(&mut view);
+            }
             if json {
                 print_json(&view);
                 return Ok(ExitCode::SUCCESS);
@@ -281,6 +306,30 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
             return Ok(ExitCode::from(u8::from(!problems.is_empty())));
         }
+        Cmd::Vulnerabilities {
+            id,
+            source,
+            product,
+            not_in_nvd,
+            guess,
+            json,
+        } => {
+            if !settings::load()?.vulnerabilities {
+                return Err(Error::Other(
+                    "looking for security flaws is turned off; turn it on in the window's Settings"
+                        .into(),
+                ));
+            }
+            let program = open()?;
+            let only = id.map(|id| find(&program, &id, source)).transpose()?;
+            if let Some(app) = &only
+                && (guess || not_in_nvd || !product.is_empty())
+            {
+                program.name_products(app, (!guess).then_some(product))?;
+            }
+            program.check(only.as_ref(), &say)?;
+            return flaws(&program, only.as_ref(), json);
+        }
         Cmd::Adtwrap {
             id,
             source,
@@ -304,6 +353,62 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Shows what is known of the versions kept.
+fn flaws(program: &Program, only: Option<&App>, json: bool) -> Result<ExitCode> {
+    let mut found = program.library.security()?.unwrap_or_default();
+    if let Some(o) = only {
+        found.apps.retain(|a| o.is(a.source, &a.id));
+    }
+    if json {
+        print_json(&found);
+    }
+    let (mut flawed, mut unclear) = (false, false);
+    for app in program.library.apps()?.0 {
+        let Some(known) = found.app(&app) else {
+            continue;
+        };
+        let mut versions: Vec<String> = Vec::new();
+        for (_, m) in program.library.media(&app)?.0 {
+            if !versions.contains(&m.version) {
+                versions.push(m.version);
+            }
+        }
+        unclear |= !known.problems.is_empty();
+        for v in versions {
+            let verdict = known.verdict(&v);
+            flawed |= matches!(verdict, Verdict::Flawed { .. });
+            if json {
+                continue;
+            }
+            println!("{} {v}: {}", app.name, verdict.label());
+            for f in known.of(&v) {
+                let mark = match (f.exploited, f.sure) {
+                    (true, _) => "  USED IN ATTACKS",
+                    (_, false) => "  may apply",
+                    _ => "",
+                };
+                println!("  {:<20} {:<14} {}{mark}", f.id, f.rating(), f.url());
+            }
+            if let (Verdict::Flawed { .. }, Some(b)) = (&verdict, known.better(&v)) {
+                println!("  None are known in {b}");
+            }
+        }
+        if !json {
+            for p in &known.problems {
+                println!("  {p}");
+            }
+            if known.products.is_empty() && !known.by_hand && !known.candidates.is_empty() {
+                println!("  Choose with --product: {}", known.candidates.join(", "));
+            }
+        }
+    }
+    Ok(ExitCode::from(match (flawed, unclear) {
+        (true, _) => 10,
+        (_, true) => 1,
+        _ => 0,
+    }))
 }
 
 /// The application with this id, from `source` when it is in the library from both.

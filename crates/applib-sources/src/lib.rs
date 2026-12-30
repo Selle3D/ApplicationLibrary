@@ -5,6 +5,7 @@
 pub mod choco;
 #[cfg(windows)]
 mod console;
+pub mod flaws;
 mod manifest;
 mod net;
 mod script;

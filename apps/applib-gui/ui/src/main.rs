@@ -4,6 +4,7 @@
 mod api;
 mod find;
 mod library;
+mod security;
 mod settings;
 mod table;
 mod updates;
@@ -58,6 +59,8 @@ pub struct Ctx {
 }
 
 pub const SCAN: &str = "scan";
+/// The search for security flaws.
+pub const CHECK: &str = "check";
 
 /// Names the download of one version.
 pub fn job(source: SourceKind, id: &str, variant: &Variant, version: &str) -> String {

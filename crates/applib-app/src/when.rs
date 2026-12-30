@@ -8,10 +8,15 @@ pub fn who() -> String {
 
 /// The time in UTC, as `2026-12-29T14:05:09Z`.
 pub fn now() -> String {
+    ago(0)
+}
+
+/// The time so many seconds ago, as [`now`] writes it.
+pub fn ago(before: u64) -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    stamp(secs)
+    stamp(secs.saturating_sub(before))
 }
 
 fn stamp(secs: u64) -> String {

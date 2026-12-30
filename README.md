@@ -15,7 +15,7 @@ tells when a newer version is out.
 
 The [guide](docs/README.md) has the rest:
 [getting started](docs/getting-started.md), [updates](docs/updates.md), also on a schedule,
-[a shared library](docs/shared-library.md) and [troubleshooting](docs/troubleshooting.md).
+[known security flaws](docs/security-flaws.md), [a shared library](docs/shared-library.md) and [troubleshooting](docs/troubleshooting.md).
 
 The same from the command line, with `applib.exe` from the program's folder:
 
@@ -37,7 +37,7 @@ applib download --all-updates
     manifest.yaml      winget's own manifest
     media.json         where the files came from, their SHA-256, who downloaded them and when
     Dependencies\      what the application needs to be installed first
-<library>\.applib\     what is kept up to date, and the last scan
+<library>\.applib\     what is kept up to date, the last scan and the last security check
 ```
 
 - Older versions stay. A scan only tells; you choose what is downloaded.
@@ -71,6 +71,12 @@ that downloads more than about 20 packages a minute, so packages are fetched fou
 
 **Microsoft Store** is not supported: `winget download` requires a Microsoft Entra ID sign-in for
 Store apps, even without the offline licence.
+
+## Security flaws
+
+*Settings > Security* turns on a check of the versions in the library against publicly reported flaws,
+from NVD, OSV and CISA. It is off by default, and tells those services which applications are in the
+library when it is used. See [known security flaws](docs/security-flaws.md).
 
 ## adtwrap
 
@@ -106,7 +112,7 @@ keeps the files with that run; publishing them is done by hand.
 | `crates/applib-types` | What the library is made of, shared with the window's front end |
 | `crates/applib-core` | The library on disk |
 | `crates/applib-icons` | The icon in an installer |
-| `crates/applib-sources` | winget and Chocolatey |
+| `crates/applib-sources` | winget and Chocolatey, and the reports of security flaws |
 | `crates/applib-app` | Add, download, scan, verify, adtwrap |
 | `crates/applib-cli` | `applib.exe` |
 | `apps/applib-gui` | The window (Tauri and Leptos) |

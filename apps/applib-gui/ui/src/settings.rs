@@ -59,6 +59,16 @@ pub fn SettingsPage() -> impl IntoView {
             c.reload().await;
         });
     };
+    let look_for_flaws = move |on: bool| {
+        spawn_local(async move {
+            let r: Result<(), String> =
+                api::call("set_vulnerabilities", json!({ "enabled": on })).await;
+            if let Err(e) = r {
+                c.fail(e);
+            }
+            c.reload().await;
+        });
+    };
     let paint = move |theme: String| {
         spawn_local(async move {
             let r: Result<(), String> = api::call("set_theme", json!({ "theme": theme })).await;
@@ -128,6 +138,15 @@ pub fn SettingsPage() -> impl IntoView {
                     </label>
                 }
             }).collect_view()}
+
+            <h2>"Security"</h2>
+            <label class="check">
+                <input type="checkbox" prop:checked=move || set().vulnerabilities
+                    on:change=move |e| look_for_flaws(event_target_checked(&e))/>
+                <span><b>"Look for known security flaws"</b>
+                    <small class="hush">"Adds a check of the versions in the library against NVD, OSV and CISA"</small></span>
+            </label>
+            <p class="hush">"A check sends the names of the applications to NVD, and the addresses of their source code with the versions to OSV. Nothing is sent until you start one."</p>
 
             <h2>"Appearance"</h2>
             <label class="field pick">
