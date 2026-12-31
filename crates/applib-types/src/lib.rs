@@ -369,6 +369,13 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// The newest version a source had, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    pub version: String,
+    pub at: String,
+}
+
 /// What the last scan found for one variant: `.applib\scan.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
@@ -378,6 +385,10 @@ pub struct Found {
     /// The newest version, when the source gave one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<String>,
+    /// What an earlier scan found, when this one got no answer. Only tells which of the
+    /// versions kept is the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<Known>,
     /// When the newest version came out, as `2026-11-07`, when the source says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released: Option<String>,
@@ -414,12 +425,18 @@ pub struct Scan {
     pub at: String,
     pub by: String,
     pub results: Vec<Found>,
+    /// The records that could not be read: of applications, which were not scanned, and of
+    /// versions, unless a result gives it as its reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
 }
 
 /// An application with what is kept of it and what the last scan said, as shown on screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppView {
     pub app: App,
+    /// The newest version kept, of any variant.
+    pub newest: Option<String>,
     pub variants: Vec<VariantView>,
     /// What the last check for security flaws found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -455,6 +472,45 @@ pub struct LibraryView {
     pub apps: Vec<AppView>,
     /// Records that could not be read, so that a damaged one does not hide the rest.
     pub problems: Vec<String>,
+}
+
+impl LibraryView {
+    /// How many newer versions there are to download.
+    pub fn updates(&self) -> usize {
+        let all = self.apps.iter().flat_map(|a| &a.variants);
+        all.filter(|v| v.status == Status::Update).count()
+    }
+
+    /// How the scan just made went, in a few words, and whether something went wrong.
+    pub fn scanned(&self) -> (String, bool) {
+        let bad = |v: &VariantView| matches!(v.status, Status::Failed | Status::NotFound);
+        let failed = self
+            .apps
+            .iter()
+            .filter(|a| a.variants.iter().any(bad))
+            .count();
+        let updates = self.updates();
+        let mut text = "Scan finished.".to_string();
+        if failed > 0 && failed == self.apps.len() && updates == 0 {
+            text += " There was a problem with every application; Updates tells why.";
+        } else {
+            text += &match (updates, failed) {
+                (0, 0) => " No newer versions.".to_string(),
+                (0, _) => " No newer versions of the rest.".into(),
+                (1, _) => " 1 update available.".into(),
+                (n, _) => format!(" {n} updates available."),
+            };
+            text += &match failed {
+                0 => String::new(),
+                1 => " There was a problem with 1 application; Updates tells why.".into(),
+                n => format!(" There was a problem with {n} applications; Updates tells why."),
+            };
+        }
+        if !self.problems.is_empty() {
+            text += " Some records could not be read; Library tells which.";
+        }
+        (text, failed > 0 || !self.problems.is_empty())
+    }
 }
 
 /// What to keep, as it was asked for: what is left out is picked by the program.
@@ -499,8 +555,10 @@ pub struct Adtwrap {
 }
 
 /// Whether a version newer than those kept is out. `versions` is the source's own list,
-/// newest first, and its order counts; only when none of the kept ones are on it any more
-/// are the numbers compared, so that an older version is never offered as an update.
+/// newest first, and its order counts. `held` is in the order they were downloaded. Of one
+/// that is not on the list any more, such as one that was withdrawn, the number is compared,
+/// so that an older version is never offered as an update; but not when one that is on the
+/// list was downloaded after it, as the publisher may have begun to number anew.
 pub fn status(versions: &[String], held: &[String]) -> Status {
     let Some(latest) = versions.first() else {
         return Status::NotFound;
@@ -508,10 +566,9 @@ pub fn status(versions: &[String], held: &[String]) -> Status {
     if held.contains(latest) {
         return Status::UpToDate;
     }
-    if held.is_empty() || held.iter().any(|h| versions.contains(h)) {
-        return Status::Update;
-    }
-    if held.iter().all(|h| version::newer(latest, h)) {
+    let listed = held.iter().rposition(|h| versions.contains(h));
+    let gone = &held[listed.map_or(0, |i| i + 1)..];
+    if gone.iter().all(|h| version::newer(latest, h)) {
         Status::Update
     } else {
         Status::UpToDate
@@ -532,6 +589,76 @@ mod tests {
 
     fn v(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn nothing_older_than_a_withdrawn_version_is_an_update() {
+        let listed = v(&["1.9", "1.8"]);
+        assert_eq!(status(&listed, &v(&["1.8", "2.0"])), Status::UpToDate);
+        assert_eq!(status(&listed, &v(&["1.7", "1.8"])), Status::Update);
+        assert_eq!(status(&listed, &[]), Status::Update);
+    }
+
+    #[test]
+    fn numbers_begun_anew_do_not_hide_an_update() {
+        let listed = v(&["5.1", "5.0"]);
+        assert_eq!(status(&listed, &v(&["2019.1", "5.0"])), Status::Update);
+        assert_eq!(status(&listed, &v(&["2019.1", "5.1"])), Status::UpToDate);
+    }
+
+    #[test]
+    fn a_scan_with_problems_does_not_sound_as_if_all_went_well() {
+        let view = |all: &[Status], problems: &[&str]| LibraryView {
+            root: String::new(),
+            scanned_at: None,
+            scanned_by: None,
+            checked_at: None,
+            apps: all
+                .iter()
+                .map(|s| AppView {
+                    app: App {
+                        source: SourceKind::Choco,
+                        id: "a".into(),
+                        vendor: "V".into(),
+                        name: "A".into(),
+                        variants: vec![],
+                        dependencies: true,
+                        added_by: String::new(),
+                        added_at: String::new(),
+                    },
+                    newest: None,
+                    variants: vec![VariantView {
+                        variant: Variant::choco(),
+                        held: vec![],
+                        latest: None,
+                        released: None,
+                        status: *s,
+                        reason: None,
+                    }],
+                    flaws: None,
+                })
+                .collect(),
+            problems: v(problems),
+        };
+        use Status::{Failed, NotFound, UpToDate, Update};
+        let says = |all: &[Status], problems: &[&str]| view(all, problems).scanned();
+        assert_eq!(
+            says(&[UpToDate], &[]),
+            ("Scan finished. No newer versions.".into(), false)
+        );
+        for (all, problems, part) in [
+            (&[Failed, NotFound][..], &[][..], "every application"),
+            (
+                &[Failed, UpToDate],
+                &[],
+                "of the rest. There was a problem with 1",
+            ),
+            (&[Failed, Update], &[], "1 update available. There was"),
+            (&[UpToDate], &["x"], "could not be read"),
+        ] {
+            let (text, bad) = says(all, problems);
+            assert!(bad && text.contains(part), "{text}");
+        }
     }
 
     #[test]

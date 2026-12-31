@@ -71,6 +71,10 @@ impl Source for Fake {
             Some(v) => v.clone(),
             None => self.versions(o.id)?[0].clone(),
         };
+        let kind = o.pinned.and_then(|v| v.kind);
+        if kind.is_some_and(|k| k != *self.offers.lock().unwrap()) {
+            return Err(SourceError::NoVariant("no such installer".into()));
+        }
         std::fs::write(o.dir.join("a.msi"), &version).unwrap();
         Ok(Fetched {
             name: format!("App {}", o.id),
@@ -451,4 +455,298 @@ fn only_who_did_not_answer_is_asked_again() {
     let s = p.check(None, QUIET).unwrap();
     assert!(asked() > before);
     assert!(s.app(&app).unwrap().problems.is_empty());
+}
+
+/// A library with version 1 of `a.a` and `b.b`.
+fn two() -> (tempfile::TempDir, Program, Fake) {
+    let s = Fake::new(SourceKind::Winget, &[("a.a", &["1"]), ("b.b", &["1"])]);
+    let (t, p) = program(vec![s.clone()]);
+    for id in ["a.a", "b.b"] {
+        p.add(SourceKind::Winget, id, &wish("1"), QUIET).unwrap();
+    }
+    (t, p, s)
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_does_not_hide_the_rest() {
+    let (_t, p, _) = two();
+    p.scan(QUIET).unwrap();
+    // A file in its place, which cannot be listed either.
+    let dir = p.library.root().join("Vendor").join("App b.b");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "x").unwrap();
+    let view = p.view().unwrap();
+    assert_eq!((view.apps.len(), view.problems.len()), (2, 1));
+    assert_eq!(view.apps[0].variants[0].status, Status::UpToDate);
+    assert_eq!(view.apps[1].variants[0].status, Status::Failed);
+    let (count, problems) = p.verify(QUIET).unwrap();
+    assert_eq!((count, problems.len()), (1, 1));
+}
+
+#[test]
+fn a_scan_tells_of_records_it_could_not_read() {
+    let (_t, p, _) = two();
+    let record = p.library.root().join(".applib/apps/winget.b.b.json");
+    std::fs::write(record, "{").unwrap();
+    let scan = p.scan(QUIET).unwrap();
+    assert_eq!((scan.results.len(), scan.problems.len()), (1, 1));
+}
+
+#[test]
+fn a_version_whose_record_is_damaged_is_told_and_not_offered_again() {
+    let (_t, p, s) = two();
+    s.set("a.a", &["2", "1"]);
+    let kept = p.add(SourceKind::Winget, "a.a", &wish("2"), QUIET).unwrap();
+    p.scan(QUIET).unwrap();
+    std::fs::write(kept.folder.join("media.json"), "{").unwrap();
+    // Both before another scan and after it.
+    for _ in 0..2 {
+        assert!(p.updates().unwrap().is_empty());
+        let v = p.view().unwrap().apps[0].variants[0].clone();
+        assert_eq!(v.status, Status::Failed);
+        assert!(v.reason.unwrap().contains("media.json"));
+        p.scan(QUIET).unwrap();
+    }
+    let app = p.app(SourceKind::Winget, "a.a").unwrap();
+    let e = p
+        .download(&app, &app.variants[0], Some("2"), QUIET)
+        .unwrap_err();
+    assert!(e.to_string().contains("record is damaged; move"), "{e}");
+}
+
+#[test]
+fn a_record_that_is_not_even_text_is_said_to_be_damaged() {
+    let (_t, p, _) = two();
+    let app = p.app(SourceKind::Winget, "a.a").unwrap();
+    let folder = p.library.media(&app).unwrap().0.remove(0).0;
+    std::fs::write(folder.join("media.json"), b"\xff\xfe").unwrap();
+    let e = p
+        .download(&app, &app.variants[0], Some("1"), QUIET)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("record is damaged; move"), "{e}");
+}
+
+#[test]
+fn a_record_that_may_not_be_read_is_not_said_to_be_moved_away() {
+    let (_t, p, _) = two();
+    let app = p.app(SourceKind::Winget, "a.a").unwrap();
+    let record = p
+        .library
+        .media(&app)
+        .unwrap()
+        .0
+        .remove(0)
+        .0
+        .join("media.json");
+    // A folder in its place gives an error of the file system, as a locked file does.
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    let e = p
+        .download(&app, &app.variants[0], Some("1"), QUIET)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("media.json") && !e.contains("move"), "{e}");
+}
+
+#[test]
+fn a_scan_tells_of_an_older_version_whose_record_is_damaged() {
+    let (_t, p, s) = two();
+    s.set("a.a", &["2", "1"]);
+    let app = p.app(SourceKind::Winget, "a.a").unwrap();
+    let old = p.library.media(&app).unwrap().0.remove(0).0;
+    let new = p.add(SourceKind::Winget, "a.a", &wish("2"), QUIET).unwrap();
+    std::fs::write(old.join("media.json"), "{").unwrap();
+    let scan = p.scan(QUIET).unwrap();
+    assert!(scan.results.iter().all(|f| f.status == Status::UpToDate));
+    assert_eq!(scan.problems.len(), 1);
+    // That of the newest is the reason of its result, and is not told twice.
+    std::fs::write(new.folder.join("media.json"), "{").unwrap();
+    let scan = p.scan(QUIET).unwrap();
+    assert!(scan.results.iter().any(|f| f.status == Status::Failed));
+    assert_eq!(scan.problems.len(), 1);
+}
+
+#[test]
+fn an_update_is_offered_after_the_publisher_began_to_number_anew() {
+    let (_t, p, s) = two();
+    let app = p.app(SourceKind::Winget, "a.a").unwrap();
+    s.set("a.a", &["5.1", "5.0"]);
+    let get = |version: &str, at: &str| {
+        let k = p
+            .add(SourceKind::Winget, "a.a", &wish(version), QUIET)
+            .unwrap();
+        let m = Media {
+            downloaded_at: at.into(),
+            ..k.media
+        };
+        std::fs::write(k.folder.join("media.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    };
+    let status = || {
+        let scan = p.scan(QUIET).unwrap();
+        let mut found = scan.results.into_iter();
+        found.find(|f| f.id == app.id).unwrap().status
+    };
+    get("2019.1", "2026-01-01T00:00:00Z");
+    get("5.0", "2026-02-01T00:00:00Z");
+    assert_eq!(status(), Status::Update);
+    // Withdrawn after it was downloaded last: the numbers count.
+    get("2019.2", "2026-03-01T00:00:00Z");
+    assert_eq!(status(), Status::UpToDate);
+}
+
+#[test]
+fn the_newest_kept_is_not_the_highest_number_when_numbers_began_anew() {
+    let s = Fake::new(SourceKind::Winget, &[("a.a", &["5.1", "5.0"])]);
+    let (_t, p) = program(vec![s.clone()]);
+    let get = |version: &str, at: &str| {
+        let k = p
+            .add(SourceKind::Winget, "a.a", &wish(version), QUIET)
+            .unwrap();
+        let m = Media {
+            downloaded_at: at.into(),
+            ..k.media
+        };
+        std::fs::write(k.folder.join("media.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    };
+    let order = || {
+        let a = p.view().unwrap().apps.remove(0);
+        let held = &a.variants[0].held;
+        let all: Vec<_> = held.iter().map(|h| h.media.version.clone()).collect();
+        assert_eq!(a.newest.as_ref(), all.first());
+        let first = p.newest_first(&a.app).unwrap().remove(0).1.version;
+        assert_eq!(Some(first), a.newest);
+        all.join(" ")
+    };
+    get("2019.1", "2026-01-01T00:00:00Z");
+    get("2018.1", "2026-01-02T00:00:00Z");
+    get("5.0", "2026-02-01T00:00:00Z");
+    // Nothing tells before a scan.
+    assert_eq!(order(), "2019.1 2018.1 5.0");
+    p.scan(QUIET).unwrap();
+    assert_eq!(order(), "5.0 2019.1 2018.1");
+    // One the scan did not know of yet is newer than what it found.
+    get("5.2", "2999-01-01T00:00:00Z");
+    get("4.9", "2999-01-02T00:00:00Z");
+    assert_eq!(order(), "5.2 5.0 4.9 2019.1 2018.1");
+}
+
+#[test]
+fn a_scan_that_fails_does_not_change_which_is_the_newest_kept() {
+    let s = Fake::new(SourceKind::Winget, &[("a.a", &["5.1", "5.0"])]);
+    let (_t, p) = program(vec![s.clone()]);
+    let get = |version: &str, at: String| {
+        let k = p
+            .add(SourceKind::Winget, "a.a", &wish(version), QUIET)
+            .unwrap();
+        let m = Media {
+            downloaded_at: at,
+            ..k.media
+        };
+        std::fs::write(k.folder.join("media.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    };
+    let newest = || {
+        let v = p.view().unwrap().apps.remove(0);
+        (v.newest.unwrap(), v.variants[0].status)
+    };
+    get("2019.1", "2026-01-01T00:00:00Z".into());
+    get("5.1", "2026-02-01T00:00:00Z".into());
+    p.scan(QUIET).unwrap();
+    assert_eq!(newest(), ("5.1".into(), Status::UpToDate));
+    // However many fail, and also when the source has it no more.
+    for answer in [&["BROKEN"][..], &["BROKEN"], &[]] {
+        s.set("a.a", answer);
+        p.scan(QUIET).unwrap();
+        let (version, status) = newest();
+        assert_eq!(version, "5.1");
+        assert!(matches!(status, Status::Failed | Status::NotFound));
+    }
+    // One downloaded since the scan that had an answer is still newer than what that found.
+    let mut scan = p.library.scan().unwrap().unwrap();
+    scan.at = "2999-01-02T00:00:00Z".into();
+    p.library.update_scan(|s| *s = scan).unwrap();
+    get("5.2", "2999-01-01T00:00:00Z".into());
+    assert_eq!(newest().0, "5.2");
+}
+
+#[test]
+fn a_withdrawn_version_downloaded_last_is_still_the_newest_kept() {
+    let s = Fake::new(SourceKind::Winget, &[("a.a", &["1.9", "1.8"])]);
+    let (_t, p) = program(vec![s]);
+    for (version, at) in [
+        ("1.8", "2026-01-01T00:00:00Z"),
+        ("2.0", "2026-02-01T00:00:00Z"),
+    ] {
+        let k = p
+            .add(SourceKind::Winget, "a.a", &wish(version), QUIET)
+            .unwrap();
+        let m = Media {
+            downloaded_at: at.into(),
+            ..k.media
+        };
+        std::fs::write(k.folder.join("media.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    }
+    p.scan(QUIET).unwrap();
+    let newest = || p.view().unwrap().apps.remove(0).newest.unwrap();
+    assert_eq!(newest(), "2.0");
+    // With the source's newest here as well, that is the one.
+    p.add(SourceKind::Winget, "a.a", &wish("1.9"), QUIET)
+        .unwrap();
+    assert_eq!(newest(), "1.9");
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_does_not_stop_the_security_check() {
+    let (_t, p, web, app) = checked();
+    let before = p.library.security().unwrap().unwrap();
+    let dir = p.library.root().join(&app.vendor).join(&app.name);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "x").unwrap();
+    let other = p.app(SourceKind::Winget, "other").unwrap();
+    p.name_products(&other, None).unwrap();
+    let asked = *web.asked.lock().unwrap();
+    let s = p.check(None, QUIET).unwrap();
+    assert!(*web.asked.lock().unwrap() > asked);
+    assert!(!s.app(&other).unwrap().at.is_empty());
+    assert_eq!(s.app(&app), before.app(&app));
+    // Asked about that one alone, it tells why.
+    assert!(p.check(Some(&app), QUIET).is_err());
+}
+
+#[test]
+fn of_a_version_that_was_there_its_own_record_is_told() {
+    let (_t, p, _) = two();
+    let app = p.app(SourceKind::Winget, "a.a").unwrap();
+    let (folder, mut m) = p.library.media(&app).unwrap().0.remove(0);
+    m.needs_internet = vec!["needs lib".into()];
+    std::fs::write(folder.join("media.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    let kept = p.add(SourceKind::Winget, "a.a", &wish("1"), QUIET).unwrap();
+    assert!(kept.already);
+    assert_eq!(kept.media, m);
+}
+
+#[test]
+fn nothing_is_added_when_it_cannot_be_copied_to_the_library() {
+    let (_t, p) = program(vec![Fake::new(SourceKind::Winget, &[("a.a", &["1"])])]);
+    let incoming = p.library.root().join(".applib/incoming");
+    std::fs::write(&incoming, "x").unwrap();
+    let add = || p.add(SourceKind::Winget, "a.a", &wish("1"), QUIET);
+    assert!(add().is_err());
+    assert!(p.view().unwrap().apps.is_empty());
+    std::fs::remove_file(&incoming).unwrap();
+    add().unwrap();
+    assert_eq!(p.view().unwrap().apps[0].variants[0].held.len(), 1);
+}
+
+#[test]
+fn a_variant_that_fails_does_not_stop_the_others() {
+    let (_t, p, s) = two();
+    s.set("a.a", &["2", "1"]);
+    let mut app = p.app(SourceKind::Winget, "a.a").unwrap();
+    let mut exe = app.variants[0].clone();
+    exe.kind = Some(Kind::Exe);
+    app.variants.insert(0, exe);
+    let got = p.download_each(&app, None, QUIET);
+    let ok: Vec<_> = got.iter().map(|(_, r)| r.is_ok()).collect();
+    assert_eq!(ok, [false, true]);
 }

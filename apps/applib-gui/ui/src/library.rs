@@ -74,15 +74,12 @@ impl Line {
     fn of(a: AppView) -> Line {
         let held = || a.variants.iter().flat_map(|v| &v.held);
         let last = held().max_by_key(|h| &h.media.downloaded_at);
-        let newest = a.variants.iter().filter_map(|v| v.held.first());
-        let newest = newest
-            .max_by(|a, b| applib_types::version::compare(&a.media.version, &b.media.version));
         let installers: Vec<_> = a.variants.iter().map(|v| v.variant.label()).collect();
         Line {
             key: a.app.key(),
             source: a.app.source,
             installers: installers.join(", "),
-            newest: newest.map_or("none".into(), |h| h.media.version.clone()),
+            newest: a.newest.clone().unwrap_or_else(|| "none".into()),
             versions: held().count(),
             size: held().map(|h| h.media.size()).sum(),
             status: overall(&a.variants),

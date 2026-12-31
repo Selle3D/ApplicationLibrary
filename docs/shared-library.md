@@ -10,8 +10,9 @@ is in the folder.
 3. Give those who only look and fetch files the right **Read**.
 4. Everyone installs Application Library and chooses the same folder.
 
-With only Read you can see the library, the last scan and the files. Scanning, downloading and
-removing end with *Access is denied*, in the language of your Windows.
+With only Read you can see the library, the last scan and security check, and the files. Scanning,
+checking for security flaws, downloading and removing end with *Access is denied*, in the language of
+your Windows.
 
 ## Working at the same time
 
@@ -24,9 +25,9 @@ removing end with *Access is denied*, in the language of your Windows.
 
 ## Who did what
 
-The library records who downloaded each version and who made the last scan, as user name and
-computer name, such as *anna on PC-01*. Everyone who can read the folder can see it. The
-[privacy policy](../PRIVACY.md) tells what else is stored and sent.
+The library records who downloaded each version and who made the last scan and the last security
+check, as user name and computer name, such as *anna on PC-01*. Everyone who can read the folder
+can see it. The [privacy policy](../PRIVACY.md) tells what else is stored and sent.
 
 ## Look after the files
 

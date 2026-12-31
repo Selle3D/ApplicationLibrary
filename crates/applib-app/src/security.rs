@@ -6,7 +6,7 @@ use applib_sources::flaws::{Asked, exploited, look, mark};
 use applib_types::flaws::{AppFlaws, Security, VersionFlaws, product_problem};
 use applib_types::{App, LibraryView, Media, Role};
 
-use crate::{Error, Program, Result, Say, when};
+use crate::{Error, Program, Result, Say, newest_first, put_in_order, when};
 
 /// An answer younger than this is not asked for again when everything is checked.
 const FRESH: u64 = 20 * 3600;
@@ -44,7 +44,15 @@ impl Program {
         let mut unmarked = Vec::new();
         for app in &apps {
             let mut versions = Vec::new();
-            let media = self.library.media(app)?.0;
+            let media = match self.library.media(app) {
+                Ok((mut m, _)) => {
+                    newest_first(app, &mut m, Some(&scan));
+                    m
+                }
+                Err(e) if only.is_some() => return Err(e.into()),
+                // What was found before stays; the library's problems tell of the folder.
+                Err(_) => continue,
+            };
             let latest = scan.results.iter().filter(|f| app.is(f.source, &f.id));
             for v in media
                 .iter()
@@ -119,6 +127,7 @@ impl Program {
                 new.problems = r.problems;
                 new.problems.extend(silent.clone());
                 new.versions = r.versions;
+                put_in_order(app, &mut new, &media, Some(&scan));
                 new.at = when::now();
                 self.library.update_security(|all| {
                     // Somebody may have chosen in the meantime; that is checked next time.

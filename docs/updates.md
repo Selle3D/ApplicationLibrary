@@ -35,7 +35,7 @@ cd "$env:ProgramFiles\Application Library"
 |---|---|
 | 0 | Nothing is new |
 | 10 | There are updates |
-| 1 | At least one application could not be scanned, or the scan failed |
+| 1 | At least one application could not be scanned, a record in the library could not be read, or the scan failed |
 
 Add `--json` to get the result as JSON.
 

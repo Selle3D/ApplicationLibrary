@@ -40,7 +40,7 @@ pub fn SettingsPage() -> impl IntoView {
                         ));
                     } else {
                         c.fail(format!(
-                            "Checked {n} versions. Problems found: {}. To mend a version, delete its folder and download it again.",
+                            "Checked {n} versions. Problems found: {}. To mend a damaged version, delete its folder and download it again.",
                             p.len()
                         ));
                     }

@@ -11,9 +11,10 @@ publicly reported. It is off until you turn it on, for yourself, in **Settings >
 
    ![The library with the button Check security and the column Security](images/security.png)
 
-3. Open an application to see its flaws, with the score and a link to each report.
+3. Open an application to see its flaws, with the score and a link to each report. The newest version
+   is shown first; click another one in the list to see the flaws in that.
 
-   ![The flaws in 7-Zip 24.07, the first one used in attacks](images/flaws.png)
+   ![The flaws in 7-Zip 24.07, an older version picked in the list, the first one used in attacks](images/flaws.png)
 
 | Security | Meaning |
 |---|---|
@@ -31,8 +32,10 @@ If a newer version has no known flaws, that is told too, also when it is not in 
 
 NVD has its own names for programs, such as `7-zip:7-zip`. Application Library matches the name and
 the publisher, and shows what it found on the application's page. When it says *Could not be checked*,
-or has matched the wrong product, click **Change** and tick the right one. Tick more than one if NVD
-has the program under several names, or choose *Not in NVD*.
+or has matched the wrong product, click **Change** and tick the right one. If it is not listed, or
+nothing is, type its name under *Another, as vendor:product*, as NVD writes it: search for the program
+at [NVD](https://nvd.nist.gov/products/cpe/search). Tick more than one if NVD has the program under
+several names, or choose *Not in NVD*.
 
 *Not in NVD* stops the guessing, but the version still says *Could not be checked* unless a flaw is
 found in another way: without a product in NVD, finding nothing tells too little to say *None known*. The application's

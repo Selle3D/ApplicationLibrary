@@ -15,13 +15,17 @@ use sha2::{Digest, Sha256, Sha512};
 
 use crate::script::{self, Download};
 use crate::{
-    Error, Fetched, FetchedFile, Offer, Order, Pace, Result, Source, date, io, name_in_url, net,
+    Error, Fetched, FetchedFile, Needed, Offer, Order, Pace, Result, Source, date, in_order, io,
+    name_in_url, net,
 };
 
 const FEED: &str = "https://community.chocolatey.org/api/v2/";
 /// The feed blocks a network for an hour beyond about 20 packages a minute.
 const BETWEEN_PACKAGES: Duration = Duration::from_secs(4);
 const MOST_DEPENDENCIES: usize = 40;
+/// How many versions the feed gives at a time, and how many times it is asked for older ones.
+const PAGE: usize = 40;
+const MOST_PAGES: usize = 25;
 /// The largest script read, far beyond any real one.
 const MOST_SCRIPT: u64 = 4 << 20;
 const INSTALLERS: &[&str] = &[
@@ -166,10 +170,24 @@ impl<W: Web> Choco<W> {
         {
             return self.exact(id, v);
         }
-        self.listed(id)?
-            .into_iter()
-            .find(|e| allows(range, &e.version))
-            .ok_or_else(|| Error::NotFound(format!("{id} {range}")))
+        let id = check_id(id)?;
+        for page in 0..MOST_PAGES {
+            let mut path = format!("FindPackagesById()?id='{id}'&$orderby=Version%20desc");
+            if page > 0 {
+                path += &format!("&$skip={}", page * PAGE);
+            }
+            let mut all = self.entries(&path)?;
+            let last = all.len() < PAGE;
+            all.retain(|e| !e.hidden && allows(range, &e.version));
+            all.sort_by(|a, b| version::compare(&b.version, &a.version));
+            if !all.is_empty() {
+                return Ok(all.remove(0));
+            }
+            if last {
+                break;
+            }
+        }
+        Err(Error::NotFound(format!("{id} {range}")))
     }
 
     /// Downloads a package into `folder` of the order and the installers its script names
@@ -222,12 +240,20 @@ impl<W: Web> Choco<W> {
         for why in reading.missing {
             into.needs_internet.push(format!("{id}: {why}"));
         }
+        let mut sums = Vec::new();
         for d in reading.downloads {
-            let file = file_name(&d, id);
-            let path = dir.join(&file);
-            if path.exists() {
+            // The same file for both architectures.
+            if sums.contains(&d.checksum) {
                 continue;
             }
+            let mut file = file_name(&d, id);
+            if dir.join(&file).exists() {
+                // Two files of one name, from different folders of the publisher's.
+                let (stem, ext) = file.rsplit_once('.').unwrap_or((&file, "bin"));
+                let arch = d.arch.map_or("other".into(), |a| a.to_string());
+                file = format!("{stem}-{arch}.{ext}");
+            }
+            let path = dir.join(&file);
             let doing = format!("Downloading {file}");
             (order.say)(doing.as_str().into());
             let got = self
@@ -255,6 +281,7 @@ impl<W: Web> Choco<W> {
                 },
                 url: Some(d.url),
             });
+            sums.push(d.checksum);
         }
         Ok(())
     }
@@ -368,6 +395,8 @@ impl<W: Web> Source for Choco<W> {
             return Ok(f);
         }
         let mut seen = vec![main.id.to_ascii_lowercase()];
+        let first: Vec<_> = main.dependencies.iter().map(|(i, _)| i.clone()).collect();
+        let mut got = Vec::new();
         let mut left: VecDeque<_> = main.dependencies.into();
         while let Some((id, range)) = left.pop_front() {
             let lower = id.to_ascii_lowercase();
@@ -390,9 +419,16 @@ impl<W: Web> Source for Choco<W> {
                 Error::RateLimited => e,
                 e => Error::Other(format!("{id}, which {} needs, failed: {e}", order.id)),
             })?;
+            let before = f.files.len();
             self.package(order, &e, &format!("Dependencies/{}", e.id), &mut f)?;
+            got.push(Needed {
+                files: f.files.split_off(before),
+                needs: e.dependencies.iter().map(|(i, _)| i.clone()).collect(),
+                id: e.id,
+            });
             left.extend(e.dependencies);
         }
+        f.files.extend(in_order(&first, got));
         Ok(f)
     }
 }
@@ -790,14 +826,14 @@ mod tests {
             [
                 ("app.2.0.nupkg", Role::Package),
                 (
+                    "Dependencies/lib.extension/lib.extension.1.4.nupkg",
+                    Role::Dependency
+                ),
+                (
                     "Dependencies/app.install/app.install.2.0.nupkg",
                     Role::Dependency
                 ),
                 ("Dependencies/app.install/app-x64.msi", Role::Installer),
-                (
-                    "Dependencies/lib.extension/lib.extension.1.4.nupkg",
-                    Role::Dependency
-                ),
             ]
         );
         assert!(files.iter().all(|(p, _)| dir.path().join(p).is_file()));
@@ -812,6 +848,52 @@ mod tests {
             (got.name.as_str(), got.publisher.as_str()),
             ("The app", "Maker")
         );
+    }
+
+    #[test]
+    fn installers_of_the_same_name_are_both_kept() {
+        let files = |x86: &[u8]| {
+            let mut f = Fake::default();
+            let script = format!(
+                "$a = @{{ url='https://m.example/x86/setup.msi'; checksum='{}'; url64bit='https://m.example/x64/setup.msi'; checksum64='{}' }}\nInstall-ChocolateyPackage @a",
+                hex(x86),
+                hex(b"64")
+            );
+            f.put("app", &["1.0"], "", nupkg(Some(&script), &[]));
+            f.files
+                .insert("https://m.example/x86/setup.msi".into(), x86.to_vec());
+            f.files
+                .insert("https://m.example/x64/setup.msi".into(), b"64".to_vec());
+            let got = get(f, "app", true).1.unwrap();
+            assert!(got.needs_internet.is_empty(), "{got:?}");
+            got.files.into_iter().map(|f| f.path).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            files(b"32"),
+            ["app.1.0.nupkg", "setup.msi", "setup-x86.msi"]
+        );
+        assert_eq!(files(b"64"), ["app.1.0.nupkg", "setup.msi"]);
+    }
+
+    #[test]
+    fn an_old_version_a_package_needs_is_found_on_a_later_page() {
+        let mut f = Fake::default();
+        let new: Vec<_> = (0..PAGE).rev().map(|n| format!("3.{n}")).collect();
+        let new: Vec<_> = new.iter().map(String::as_str).collect();
+        let first = "FindPackagesById()?id='lib'&$orderby=Version%20desc";
+        f.put("lib", &["2.1", "2.0", "1.0"], "", nupkg(None, &[]));
+        let old = f.texts.remove(first).unwrap();
+        f.put("lib", &new, "", nupkg(None, &[]));
+        f.texts.insert(format!("{first}&$skip=40"), old);
+        f.put("app", &["1"], "lib:[2.0,3.0)", nupkg(None, &[]));
+        f.put("bad", &["1"], "lib:[0.1,0.2)", nupkg(None, &[]));
+        let c = Choco::with(f, Duration::ZERO);
+        assert_eq!(c.within("lib", "[2.0,3.0)").unwrap().version, "2.1");
+        assert_eq!(c.within("lib", "3.1").unwrap().version, "3.39");
+        assert!(matches!(
+            c.within("lib", "[0.1,0.2)"),
+            Err(Error::NotFound(_))
+        ));
     }
 
     #[test]

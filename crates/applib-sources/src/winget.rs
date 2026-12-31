@@ -13,8 +13,8 @@ use std::time::Duration;
 use applib_types::{Arch, Hit, Info, Kind, Part, Role, Scope, SourceKind, Variant};
 
 use crate::{
-    Error, Fetched, FetchedFile, Offer, Order, Pace, Result, Source, date, io, name_in_url, net,
-    winget_index,
+    Error, Fetched, FetchedFile, Needed, Offer, Order, Pace, Result, Source, date, in_order, io,
+    name_in_url, net, winget_index,
 };
 use sha2::{Digest, Sha256};
 
@@ -350,6 +350,7 @@ impl<R: Runner> Winget<R> {
     fn dependencies(&self, order: &Order<'_>, first: &Manifest, into: &mut Fetched) -> Result<()> {
         let arch = into.variant.arch.filter(|a| *a != Arch::Neutral);
         let mut seen = vec![order.id.to_ascii_lowercase()];
+        let mut got = Vec::new();
         let mut left: VecDeque<String> = first.dependencies.iter().cloned().collect();
         while let Some(id) = left.pop_front() {
             if seen.contains(&id.to_ascii_lowercase()) {
@@ -384,18 +385,25 @@ impl<R: Runner> Winget<R> {
                 .map_err(|e| {
                     Error::Other(format!("{id}, which {} needs, failed: {e}", order.id))
                 })?;
-            into.files.push(FetchedFile {
-                path: format!("{folder}/{}", name(&installer)),
-                role: Role::Dependency,
-                url: m.url.clone(),
+            left.extend(m.dependencies.iter().cloned());
+            got.push(Needed {
+                id: id.into(),
+                needs: m.dependencies,
+                files: vec![
+                    FetchedFile {
+                        path: format!("{folder}/{}", name(&installer)),
+                        role: Role::Dependency,
+                        url: m.url,
+                    },
+                    FetchedFile {
+                        path: format!("{folder}/{}", name(&yaml)),
+                        role: Role::Dependency,
+                        url: None,
+                    },
+                ],
             });
-            into.files.push(FetchedFile {
-                path: format!("{folder}/{}", name(&yaml)),
-                role: Role::Dependency,
-                url: None,
-            });
-            left.extend(m.dependencies);
         }
+        into.files.extend(in_order(&first.dependencies, got));
         Ok(())
     }
 }

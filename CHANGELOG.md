@@ -3,6 +3,31 @@
 All notable changes to Application Library are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- One folder that cannot be read no longer keeps the whole library from opening, or the file check
+  or the security check from finishing.
+- A scan says in the window when applications could not be scanned, and `applib scan` ends with 1 when
+  a record in the library cannot be read.
+- An older version is no longer offered as an update when the newest one kept has been withdrawn.
+- When a publisher has begun to number versions anew, such as from 2019.1 to 5.0, the newest version in
+  the library is no longer taken to be the one with the highest number once a scan has been made. Nor
+  is one with the old numbers pointed out as a newer version without known flaws.
+- A version whose record is damaged is told as such, not offered as an update over and over.
+- Downloading a version again, this time with what it needs, adds that to the version in the library.
+  When a version was there already, what is told is what is there.
+- What an application needs is listed, and added to an adtwrap package, in the order it must be
+  installed in. This holds for versions downloaded from now on.
+- The 32-bit installer of a Chocolatey package is kept also when it has the same name as the 64-bit one.
+- An older version of a Chocolatey package that another needs is found among all its versions, not only
+  the 40 newest.
+- Frameworks in a zip are added to the adtwrap package of an MSIX for any architecture.
+- An application is no longer added when its files could not be copied to the library.
+- An application with the same names as one removed before gets a folder of its own.
+- `applib download` goes on with the other kinds of an application when one fails.
+
 ## [0.2.1] - 2026-12-30
 
 ### Fixed

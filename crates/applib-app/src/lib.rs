@@ -13,12 +13,13 @@ pub use icons::hit_icon;
 
 use std::path::{Path, PathBuf};
 
-use applib_core::{Library, Put, sha256_file};
+use applib_core::{Library, Problem, Put, Version, sha256_file};
 use applib_sources::flaws::{Internet, Web};
 use applib_sources::{Fetched, Order, Source, choco::Choco, winget::Winget};
+use applib_types::flaws::AppFlaws;
 use applib_types::{
-    App, AppView, FileEntry, Found, Held, Hit, Info, LibraryView, Media, SourceKind, Status, Step,
-    Variant, VariantView, Wish,
+    App, AppView, FileEntry, Found, Held, Hit, Info, LibraryView, Media, Scan, SourceKind, Status,
+    Step, Variant, VariantView, Wish,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -122,8 +123,7 @@ impl Program {
             dir: dir.path(),
             say,
         })?;
-        // Added only once there is something to keep.
-        let app = self.library.track(App {
+        let new = App {
             source: kind,
             id: id.into(),
             vendor: got.publisher.clone(),
@@ -132,8 +132,30 @@ impl Program {
             dependencies: wish.dependencies,
             added_by: when::who(),
             added_at: when::now(),
-        })?;
-        self.keep(&app, got, dir.path(), say)
+        };
+        // Added only once there is something to keep.
+        let placed = self.library.place(new.clone())?;
+        let kept = self.keep(&placed, &got, dir.path(), say)?;
+        let app = self.library.track(new)?;
+        if (&app.vendor, &app.name) == (&placed.vendor, &placed.name) {
+            return Ok(kept);
+        }
+        // Another application took the folder's name in the meantime.
+        self.keep(&app, &got, dir.path(), say)
+    }
+
+    /// Downloads `version`, or the newest, of every variant kept. One that fails does not
+    /// stop the others.
+    pub fn download_each(
+        &self,
+        app: &App,
+        version: Option<&str>,
+        say: Say<'_>,
+    ) -> Vec<(Variant, Result<Kept>)> {
+        app.variants
+            .iter()
+            .map(|v| (v.clone(), self.download(app, v, version, say)))
+            .collect()
     }
 
     /// Downloads `version`, or the newest, of a variant that is kept.
@@ -163,6 +185,8 @@ impl Program {
                 });
             }
         }
+        // One that cannot be put there is not downloaded for nothing.
+        self.library.there(app, &version, variant)?;
         let dir = self.staging_dir()?;
         let got = source.download(&Order {
             id: &app.id,
@@ -175,7 +199,7 @@ impl Program {
             dir: dir.path(),
             say,
         })?;
-        self.keep(app, got, dir.path(), say)
+        self.keep(app, &got, dir.path(), say)
     }
 
     fn staging_dir(&self) -> Result<tempfile::TempDir> {
@@ -186,36 +210,38 @@ impl Program {
             .map_err(applib_core::io(&self.staging))?)
     }
 
-    fn keep(&self, app: &App, got: Fetched, dir: &Path, say: Say<'_>) -> Result<Kept> {
+    fn keep(&self, app: &App, got: &Fetched, dir: &Path, say: Say<'_>) -> Result<Kept> {
         say("Copying to the library".into());
         let mut files = Vec::new();
-        for f in got.files {
+        for f in &got.files {
             let path = dir.join(&f.path);
             let (sha256, size) = sha256_file(&path).map_err(applib_core::io(&path))?;
             files.push(FileEntry {
-                path: f.path,
+                path: f.path.clone(),
                 role: f.role,
                 size,
                 sha256,
-                url: f.url,
+                url: f.url.clone(),
             });
         }
         let media = Media {
             source: app.source,
             id: app.id.clone(),
-            version: got.version,
-            variant: got.variant,
-            name: got.name,
-            publisher: got.publisher,
+            version: got.version.clone(),
+            variant: got.variant.clone(),
+            name: got.name.clone(),
+            publisher: got.publisher.clone(),
             files,
-            needs_internet: got.needs_internet,
-            notes: got.notes,
+            needs_internet: got.needs_internet.clone(),
+            notes: got.notes.clone(),
             downloaded_by: when::who(),
             downloaded_at: when::now(),
         };
-        let (folder, already) = match self.library.put(app, &media, dir)? {
-            Put::Added(f) => (f, false),
-            Put::AlreadyThere(f) => (f, true),
+        // Of one that was there, what is told is its own record.
+        let (folder, media, already) = match self.library.put(app, &media, dir)? {
+            Put::Added(f) => (f, media, false),
+            Put::Completed(f, m) => (f, *m, false),
+            Put::AlreadyThere(f, m) => (f, *m, true),
         };
         if self.library.icon(app).is_none_or(|i| i.is_empty()) {
             say("Finding its icon".into());
@@ -249,8 +275,9 @@ impl Program {
         let results = scan.as_ref().map_or(&[][..], |s| &s.results);
         let mut views = Vec::new();
         for app in apps {
-            let (media, bad) = self.library.media(&app)?;
-            problems.extend(bad.into_iter().map(|p| p.what));
+            let (mut media, bad) = self.media(&app);
+            newest_first(&app, &mut media, scan.as_ref());
+            problems.extend(bad.iter().map(|p| p.what.clone()));
             // What was downloaded for a variant since removed is still shown.
             let mut variants = app.variants.clone();
             for (_, m) in &media {
@@ -276,7 +303,12 @@ impl Program {
                     let found = results
                         .iter()
                         .find(|f| app.is(f.source, &f.id) && f.variant == variant);
-                    let (status, reason) = now(found, &held);
+                    let latest = found.and_then(|f| f.latest.as_deref());
+                    let (status, reason) =
+                        match latest.and_then(|l| self.damaged(&app, l, &variant, &bad)) {
+                            Some(why) => (Status::Failed, Some(why)),
+                            None => now(found, &held),
+                        };
                     VariantView {
                         latest: found.and_then(|f| f.latest.clone()),
                         released: found.and_then(|f| f.released.clone()),
@@ -287,9 +319,13 @@ impl Program {
                     }
                 })
                 .collect();
-            let flaws = security.as_ref().and_then(|s| s.app(&app).cloned());
+            let mut flaws = security.as_ref().and_then(|s| s.app(&app).cloned());
+            if let Some(f) = &mut flaws {
+                put_in_order(&app, f, &media, scan.as_ref());
+            }
             views.push(AppView {
                 app,
+                newest: media.first().map(|(_, m)| m.version.clone()),
                 variants,
                 flaws,
             });
@@ -302,6 +338,47 @@ impl Program {
             apps: views,
             problems,
         })
+    }
+
+    /// The versions kept of an application. A folder that cannot be read is a problem among
+    /// the others, and does not hide the rest of the library.
+    pub fn media(&self, app: &App) -> (Vec<Version>, Vec<Problem>) {
+        self.library.media(app).unwrap_or_else(|e| {
+            let path = self.library.root().join(&app.vendor).join(&app.name);
+            let what = e.to_string();
+            (Vec::new(), vec![Problem { path, what }])
+        })
+    }
+
+    /// Puts both the versions kept of an application and what is known of their flaws in
+    /// order, the newest first.
+    pub fn put_in_order(&self, app: &App, media: &mut [Version], flaws: &mut AppFlaws) {
+        let scan = self.library.scan().ok().flatten();
+        newest_first(app, media, scan.as_ref());
+        put_in_order(app, flaws, media, scan.as_ref());
+    }
+
+    /// The versions kept of an application that must be readable, the newest first.
+    pub fn newest_first(&self, app: &App) -> Result<Vec<Version>> {
+        let mut media = self.library.media(app)?.0;
+        let scan = self.library.scan().ok().flatten();
+        newest_first(app, &mut media, scan.as_ref());
+        Ok(media)
+    }
+
+    /// Why it cannot be told whether a version is here: something on the way to its record
+    /// does not read.
+    fn damaged(
+        &self,
+        app: &App,
+        version: &str,
+        variant: &Variant,
+        bad: &[Problem],
+    ) -> Option<String> {
+        let folder = self.library.folder(app, version, variant);
+        bad.iter()
+            .find(|p| p.path.starts_with(&folder) || folder.starts_with(&p.path))
+            .map(|p| p.what.clone())
     }
 
     /// The variants a newer version was found for and not downloaded yet.
@@ -324,7 +401,7 @@ impl Program {
         let mut problems: Vec<_> = problems.into_iter().map(|p| p.what).collect();
         let mut count = 0;
         for app in apps {
-            let (media, bad) = self.library.media(&app)?;
+            let (media, bad) = self.media(&app);
             problems.extend(bad.into_iter().map(|p| p.what));
             for (folder, m) in media {
                 say(format!("Checking {} {}", app.name, m.version).into());
@@ -339,6 +416,42 @@ impl Program {
         }
         Ok((count, problems))
     }
+}
+
+/// Puts `media`, which is in the order of the numbers, in that of the versions, as
+/// [`applib_types::status`] sees it. One with a higher number than the newest the scan found,
+/// though it was here at the scan, is from before the publisher began to number anew when
+/// that newest one is here too, or one below it was downloaded later.
+fn newest_first(app: &App, media: &mut [Version], scan: Option<&Scan>) {
+    let Some(scan) = scan else { return };
+    let Some((latest, at)) = latest(app, scan) else {
+        return;
+    };
+    let above = |m: &Media| applib_types::version::newer(&m.version, latest);
+    let here = media.iter().any(|(_, m)| m.version == latest);
+    let below = media.iter().filter(|(_, m)| !above(m));
+    let last = below.map(|(_, m)| m.downloaded_at.clone()).max();
+    media.sort_by_key(|(_, m)| {
+        above(m)
+            && m.downloaded_at.as_str() < at
+            && (here || last.as_ref().is_some_and(|l| m.downloaded_at < *l))
+    });
+}
+
+/// The newest version the scan found, or an earlier one when this got no answer, and when.
+fn latest<'a>(app: &App, scan: &'a Scan) -> Option<(&'a str, &'a str)> {
+    let mut found = scan.results.iter().filter(|f| app.is(f.source, &f.id));
+    found.find_map(|f| match (&f.latest, &f.known) {
+        (Some(l), _) => Some((l.as_str(), scan.at.as_str())),
+        (None, Some(k)) => Some((k.version.as_str(), k.at.as_str())),
+        _ => None,
+    })
+}
+
+/// `media` is in order already.
+fn put_in_order(app: &App, flaws: &mut AppFlaws, media: &[Version], scan: Option<&Scan>) {
+    let held: Vec<_> = media.iter().map(|(_, m)| m.version.as_str()).collect();
+    flaws.put_in_order(&held, scan.and_then(|s| latest(app, s)).map(|(l, _)| l));
 }
 
 /// What a scan found, in the light of what is kept by now.

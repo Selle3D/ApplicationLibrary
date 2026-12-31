@@ -79,7 +79,11 @@ fn unpacked(
     let text = |e: &dyn std::fmt::Display| format!("the zip could not be read: {e}");
     let file = std::fs::File::open(zip).map_err(|e| text(&e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| text(&e))?;
-    let arch = arch.unwrap_or(Arch::X64).to_string();
+    // An application for any architecture is installed on 64-bit Windows most of the time.
+    let arch = arch
+        .filter(|a| *a != Arch::Neutral)
+        .unwrap_or(Arch::X64)
+        .to_string();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| text(&e))?;
         // Only the last part of the name is used, so nothing is written outside the folder.
@@ -394,6 +398,8 @@ mod tests {
         .unwrap();
         let (kept, file) = unpacked(&zip, Some(Arch::X64)).unwrap();
         assert_eq!(file, kept.path().join("Ui.appx"));
+        assert_eq!(std::fs::read(&file).unwrap(), x64);
+        let (_kept, file) = unpacked(&zip, Some(Arch::Neutral)).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), x64);
         let (_kept, file) = unpacked(&zip, Some(Arch::Arm64)).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), arm);
