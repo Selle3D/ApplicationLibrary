@@ -12,7 +12,7 @@ mod updates;
 use std::collections::HashMap;
 
 pub use applib_types::size;
-use applib_types::{LibraryView, Media, SourceKind, Status, Step, Variant};
+use applib_types::{LibraryView, Media, SourceKind, Step, Variant};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
@@ -223,10 +223,9 @@ impl Ctx {
             match r {
                 Ok(()) => {
                     self.reload().await;
-                    match self.updates() {
-                        0 => self.say("Scan finished. No newer versions."),
-                        1 => self.say("Scan finished. 1 update available."),
-                        n => self.say(format!("Scan finished. {n} updates available.")),
+                    if let Some(l) = self.library() {
+                        let (text, bad) = l.scanned();
+                        self.kept(text, bad);
                     }
                 }
                 Err(e) => self.fail(e),
@@ -235,13 +234,7 @@ impl Ctx {
     }
 
     pub fn updates(self) -> usize {
-        self.library().map_or(0, |l| {
-            l.apps
-                .iter()
-                .flat_map(|a| &a.variants)
-                .filter(|v| v.status == Status::Update)
-                .count()
-        })
+        self.library().map_or(0, |l| l.updates())
     }
 
     /// Downloads one version; true when it is in the library after.

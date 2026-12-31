@@ -190,13 +190,29 @@ impl AppFlaws {
         }
     }
 
-    /// The newest checked version after `version` that no flaw is known to concern.
-    pub fn better(&self, version: &str) -> Option<&str> {
+    /// Puts the versions newest first: as in `held`, where they are in that order, with each
+    /// that is not kept before the first it is not below. One above `latest`, the newest the
+    /// source has, comes last: it was withdrawn, or is from before numbers began anew.
+    pub fn put_in_order(&mut self, held: &[&str], latest: Option<&str>) {
+        let at = |v: &str| held.iter().position(|h| *h == v);
+        let next = |v: &str| held.iter().position(|h| !version::newer(h, v));
         self.versions
+            .sort_by(|a, b| version::compare(&b.version, &a.version));
+        self.versions.sort_by_key(|v| match at(&v.version) {
+            Some(i) => 2 * i + 1,
+            None if latest.is_some_and(|l| version::newer(&v.version, l)) => usize::MAX,
+            None => 2 * next(&v.version).unwrap_or(held.len()),
+        });
+    }
+
+    /// The newest checked version after `version` that no flaw is known to concern. Goes by
+    /// the order of the versions, not by their numbers; see [`AppFlaws::put_in_order`].
+    pub fn better(&self, version: &str) -> Option<&str> {
+        let at = self.versions.iter().position(|v| v.version == version)?;
+        self.versions[..at]
             .iter()
-            .filter(|v| version::newer(&v.version, version) && v.flaws.is_empty())
+            .find(|v| v.flaws.is_empty())
             .map(|v| v.version.as_str())
-            .max_by(|a, b| version::compare(a, b))
             .filter(|_| self.problems.is_empty())
     }
 }
@@ -286,9 +302,9 @@ mod tests {
     #[test]
     fn a_verdict_tells_known_from_possible() {
         let a = found(vec![
-            ("1", vec![flaw("A", 78, true), flaw("B", 98, false)]),
-            ("2", vec![flaw("B", 98, false)]),
             ("3", vec![]),
+            ("2", vec![flaw("B", 98, false)]),
+            ("1", vec![flaw("A", 78, true), flaw("B", 98, false)]),
         ]);
         assert_eq!(
             a.verdict("1").label(),
@@ -297,6 +313,45 @@ mod tests {
         assert_eq!(a.verdict("2").label(), "1 may apply");
         assert_eq!(a.better("1"), Some("3"));
         assert_eq!(a.better("3"), None);
+    }
+
+    #[test]
+    fn a_version_from_before_numbers_began_anew_is_not_better() {
+        let bad = || vec![flaw("A", 78, true)];
+        let mut a = found(vec![
+            ("2019.1", vec![]),
+            ("5.0", bad()),
+            ("4.9", bad()),
+            ("4.8", vec![]),
+            ("5.1", vec![]),
+        ]);
+        let held = ["5.0", "4.9", "2019.1"];
+        a.put_in_order(&held, Some("5.1"));
+        let order: Vec<_> = a.versions.iter().map(|v| v.version.as_str()).collect();
+        assert_eq!(order, ["5.1", "5.0", "4.9", "2019.1", "4.8"]);
+        assert_eq!(a.better("4.9"), Some("5.1"));
+        // Without a clean newer one, the old numbers are no answer.
+        a.versions[0].flaws = bad();
+        assert_eq!(a.better("4.9"), None);
+        // What the source has now is not newer than one it withdrew.
+        let mut a = found(vec![("2.0", bad()), ("1.8", bad()), ("1.9", vec![])]);
+        a.put_in_order(&["2.0", "1.8"], Some("1.9"));
+        assert_eq!((a.better("2.0"), a.better("1.8")), (None, Some("1.9")));
+    }
+
+    #[test]
+    fn a_better_version_is_told_also_after_another_scan() {
+        let bad = || vec![flaw("A", 78, true)];
+        let checked = || found(vec![("26.05", bad()), ("26.06", vec![]), ("26.07", vec![])]);
+        for latest in [Some("26.07"), Some("26.08"), None] {
+            let mut a = checked();
+            a.put_in_order(&["26.05"], latest);
+            assert_eq!(a.better("26.05"), Some("26.07"), "{latest:?}");
+        }
+        // Not one that was withdrawn.
+        let mut a = checked();
+        a.put_in_order(&["26.05"], Some("26.06"));
+        assert_eq!(a.better("26.05"), Some("26.06"));
     }
 
     #[test]

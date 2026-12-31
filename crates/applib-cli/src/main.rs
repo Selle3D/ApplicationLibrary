@@ -239,7 +239,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if json {
                 print_json(&scan);
             }
-            let mut code = 0;
+            tell(&scan.problems);
+            let mut code = u8::from(!scan.problems.is_empty());
             for f in &scan.results {
                 match f.status {
                     Status::Update if code == 0 => code = 10,
@@ -283,9 +284,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 return Ok(ExitCode::from(u8::from(failed)));
             }
             let app = find(&program, &id.unwrap_or_default(), source)?;
-            for variant in &app.variants {
-                kept(&program.download(&app, variant, version.as_deref(), &say)?);
+            let mut failed = false;
+            for (variant, got) in program.download_each(&app, version.as_deref(), &say) {
+                match got {
+                    Ok(k) => kept(&k),
+                    Err(e) => {
+                        failed = true;
+                        eprintln!("{} ({}): {e}", app.id, variant.label());
+                    }
+                }
             }
+            return Ok(ExitCode::from(u8::from(failed)));
         }
         Cmd::Remove { id, source } => {
             let program = open()?;
@@ -339,9 +348,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let program = open()?;
             let app = find(&program, &id, source)?;
             let (folder, media) = program
-                .library
-                .media(&app)?
-                .0
+                .newest_first(&app)?
                 .into_iter()
                 .find(|(_, m)| version.as_ref().is_none_or(|v| *v == m.version))
                 .ok_or_else(|| Error::Other(format!("that version of {id} is not here")))?;
@@ -364,13 +371,25 @@ fn flaws(program: &Program, only: Option<&App>, json: bool) -> Result<ExitCode> 
     if json {
         print_json(&found);
     }
+    let (apps, unread) = program.library.apps()?;
     let (mut flawed, mut unclear) = (false, false);
-    for app in program.library.apps()?.0 {
-        let Some(known) = found.app(&app) else {
+    if only.is_none() {
+        unclear = !unread.is_empty();
+        tell(&unread.into_iter().map(|p| p.what).collect::<Vec<_>>());
+    }
+    for app in apps {
+        if only.is_some_and(|o| !o.is(app.source, &app.id)) {
+            continue;
+        }
+        let (mut media, bad) = program.media(&app);
+        unclear |= !bad.is_empty();
+        tell(&bad.into_iter().map(|p| p.what).collect::<Vec<_>>());
+        let Some(mut known) = found.app(&app).cloned() else {
             continue;
         };
+        program.put_in_order(&app, &mut media, &mut known);
         let mut versions: Vec<String> = Vec::new();
-        for (_, m) in program.library.media(&app)?.0 {
+        for (_, m) in media {
             if !versions.contains(&m.version) {
                 versions.push(m.version);
             }

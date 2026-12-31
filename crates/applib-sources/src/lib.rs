@@ -107,6 +107,32 @@ pub struct FetchedFile {
     pub url: Option<String>,
 }
 
+/// A package another needs, with the ids of what it needs itself.
+pub(crate) struct Needed {
+    pub id: String,
+    pub needs: Vec<String>,
+    pub files: Vec<FetchedFile>,
+}
+
+/// The files of everything in `all`, which `first` leads to, in the order they must be
+/// installed in: what a package needs comes before it.
+pub(crate) fn in_order(first: &[String], mut all: Vec<Needed>) -> Vec<FetchedFile> {
+    fn visit(ids: &[String], all: &mut Vec<Needed>, out: &mut Vec<FetchedFile>) {
+        for id in ids {
+            // Taken out before what it needs is looked at, so that a circle ends.
+            if let Some(at) = all.iter().position(|n| n.id.eq_ignore_ascii_case(id)) {
+                let n = all.remove(at);
+                visit(&n.needs, all, out);
+                out.extend(n.files);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(first, &mut all, &mut out);
+    out.extend(all.into_iter().flat_map(|n| n.files));
+    out
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Offer {
     /// The day it came out, as `2026-11-07`, when the source says.
@@ -171,4 +197,31 @@ pub(crate) fn name_in_url(url: &str, exts: &[&str]) -> Option<String> {
         && applib_types::relpath::plain_name_problem(name).is_none()
         && !name.contains('%'))
     .then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_package_needs_comes_before_it() {
+        let ids = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        // Found in this order; `c` needs `b`, and `d` and `b` need each other.
+        let all = [("C", "b"), ("b", "d"), ("a", ""), ("d", "b")]
+            .map(|(id, needs)| Needed {
+                id: id.into(),
+                needs: ids(needs),
+                files: vec![FetchedFile {
+                    path: id.into(),
+                    role: Role::Dependency,
+                    url: None,
+                }],
+            })
+            .into();
+        let order: Vec<_> = in_order(&ids("c a"), all)
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
+        assert_eq!(order, ["d", "b", "C", "a"]);
+    }
 }

@@ -21,7 +21,7 @@ mod write;
 
 pub use hash::{Sha256, sha256_file};
 pub use inside::Inside;
-pub use library::{Library, MEDIA, Problem, Put};
+pub use library::{Library, MEDIA, Problem, Put, Version};
 pub use write::{busy_retry, write_atomic};
 
 use std::path::{Path, PathBuf};

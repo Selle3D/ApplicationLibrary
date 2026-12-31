@@ -54,6 +54,15 @@ Someone or something has changed the file since it was downloaded. Do not instal
 | … was made by a newer version of Application Library | Install the latest release |
 | Access is denied | You may read the library but not change it; see [A shared library](shared-library.md#set-it-up) |
 
+## Some records in the library could not be read
+
+*Library* lists the files and folders it could not read, and the rest works as usual.
+
+- **Access is denied:** ask whoever looks after the share for the right to read that folder. Do not
+  delete it.
+- **A `media.json` that does not read:** the record of that version is damaged. Move the folder it lies
+  in away and download the version again.
+
 ## The source does not answer
 
 - **… was not found in the source:** check the id. winget tells upper and lower case apart, so it is
@@ -68,15 +77,19 @@ Someone or something has changed the file since it was downloaded. Do not instal
 The security check could not say anything about the version. It does not mean that it has flaws, nor
 that it has none. The application's page gives the reason:
 
-- **NVD has no product of this name**, or **It is not clear which product in NVD it is:** click **Change**
-  and tick the right product, or choose *Not in NVD* if it is not there. See
+- **It is not clear which product in NVD it is:** click **Change** and tick the right product.
+- **NVD has no product of this name:** there is nothing to tick. Click **Change** and type the product
+  under *Another, as vendor:product*, or choose *Not in NVD* if NVD does not have it. See
   [Which product it is](security-flaws.md#which-product-it-is).
+- **NVD has no reports of …:** a product was chosen by hand, and NVD has nothing about one of that name.
+  See if it is spelled as in NVD. If it is, nobody has reported a flaw in it, but the program cannot tell
+  that from a misspelling and so does not say *None known*.
 - **Somebody chose that NVD does not have it:** *Not in NVD* was chosen for the application. It stays at
   *Could not be checked* unless a flaw is found in another way, as there is no product in NVD to go by. Nothing
-  more needs to be done. If NVD has it after all, click **Change** and tick the right product, or
-  **Match automatically**.
-- **NVD, OSV or CISA could not be reached:** check again later. NVD limits how much is asked, and a
-  [free key](security-flaws.md#how-long-it-takes) helps. A firewall must let through
+  more needs to be done. If NVD has it after all, click **Change** and tick or type the right product, or
+  click **Match automatically**.
+- **NVD:**, **OSV:** or **CISA:** and then an error, such as *NVD: http status: 503*: that service did not
+  answer. Check again later. NVD limits how much is asked, and a [free key](security-flaws.md#how-long-it-takes) helps. A firewall must let through
   `services.nvd.nist.gov`, `api.osv.dev` and `www.cisa.gov`.
 
 ## Proxy

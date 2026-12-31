@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use applib_types::flaws::Security;
 use applib_types::relpath::{folder_part, plain_name_problem, relative_path_problem};
-use applib_types::{App, Media, Scan, SourceKind, Variant, version};
+use applib_types::{App, FileEntry, Media, Role, Scan, SourceKind, Variant, version};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::hash::sha256_read;
@@ -44,8 +44,10 @@ pub type Version = (PathBuf, Media);
 #[derive(Debug, PartialEq, Eq)]
 pub enum Put {
     Added(PathBuf),
-    /// Someone else put the same version there first; theirs is kept.
-    AlreadyThere(PathBuf),
+    /// The same version was there first and is kept; this is its record.
+    AlreadyThere(PathBuf, Box<Media>),
+    /// The same version was there without its dependencies, and has them now.
+    Completed(PathBuf, Box<Media>),
 }
 
 /// Held while a shared file is read, changed and written back, or a version is moved into
@@ -130,6 +132,10 @@ impl Library {
         });
         match read {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            // Not text: the file was read, and is damaged.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(Error::Other(format!("{}: {e}", path.display())));
+            }
             Err(e) => return Err(io(path)(e)),
             Ok(_) => {}
         }
@@ -184,11 +190,18 @@ impl Library {
         Ok(app)
     }
 
-    /// Keeps `new`, or adds its variants to the application when it is kept already. The
-    /// folders of an application kept already stay as they are; a new one whose folders
-    /// belong to another from the same source gets its id in its folder's name.
-    pub fn track(&self, mut new: App) -> Result<App> {
+    /// Keeps `new`, or adds its variants to the application when it is kept already.
+    pub fn track(&self, new: App) -> Result<App> {
         let _turn = self.turn()?;
+        let app = self.place(new)?;
+        self.write(&self.app_file(app.source, &app.id), &app)?;
+        Ok(app)
+    }
+
+    /// What [`Library::track`] would keep, without keeping it. The folders of an application
+    /// kept already stay as they are; a new one whose folders belong to another from the
+    /// same source gets its id in its folder's name.
+    pub fn place(&self, mut new: App) -> Result<App> {
         let app = if let Some(mut old) = self.app(new.source, &new.id)? {
             for v in new.variants {
                 if !old.variants.contains(&v) {
@@ -207,15 +220,31 @@ impl Library {
                 a.source == new.source
                     && a.vendor.eq_ignore_ascii_case(&new.vendor)
                     && a.name.eq_ignore_ascii_case(&new.name)
-            });
+            }) || self.left_by_another(&new);
             if taken {
                 new.name = folder_part(&format!("{} ({})", new.name, new.id));
             }
             new
         };
         sound(&app)?;
-        self.write(&self.app_file(app.source, &app.id), &app)?;
         Ok(app)
+    }
+
+    /// Whether the folder of `new` holds versions of another application from its source,
+    /// which was removed from the library, and none of its own.
+    fn left_by_another(&self, new: &App) -> bool {
+        let dir = self.root.join(&new.vendor).join(&new.name);
+        let mut others = false;
+        for version in folders(&dir).unwrap_or_default() {
+            for variant in folders(&version).unwrap_or_default() {
+                match self.read::<Media>(&variant.join(MEDIA)) {
+                    Ok(Some(m)) if new.is(m.source, &m.id) => return false,
+                    Ok(Some(m)) => others |= m.source == new.source,
+                    _ => {}
+                }
+            }
+        }
+        others
     }
 
     /// Stops keeping an application up to date. Its files stay.
@@ -298,7 +327,17 @@ impl Library {
         let mut found = Vec::new();
         let mut problems = Vec::new();
         for version in folders(&dir)? {
-            for variant in folders(&version)? {
+            let variants = match folders(&version) {
+                Ok(v) => v,
+                Err(e) => {
+                    problems.push(Problem {
+                        path: version,
+                        what: e.to_string(),
+                    });
+                    continue;
+                }
+            };
+            for variant in variants {
                 let file = variant.join(MEDIA);
                 match self.read::<Media>(&file) {
                     // The folder may hold the same application from another source.
@@ -320,14 +359,41 @@ impl Library {
         self.folder(app, version, variant).join(MEDIA).is_file()
     }
 
+    /// The record in the folder of a version, if it is there. One that does not read, or is
+    /// another application's, is an error: nothing can be put there. Only a damaged one is
+    /// said to be moved away: one that may not be read can be whole.
+    pub fn there(&self, app: &App, version: &str, variant: &Variant) -> Result<Option<Media>> {
+        let at = self.folder(app, version, variant);
+        match self.read::<Media>(&at.join(MEDIA)) {
+            Ok(Some(m)) if !app.is(m.source, &m.id) => Err(Error::Other(format!(
+                "{} holds {}, which is another application; move it away first",
+                at.display(),
+                m.id
+            ))),
+            Ok(m) => Ok(m),
+            Err(e @ Error::Io { .. }) => Err(e),
+            Err(e) => Err(Error::Other(format!(
+                "this version is there already, but its record is damaged; move {} away and download it again ({e})",
+                at.display()
+            ))),
+        }
+    }
+
     /// Puts the files in `from`, which `media` lists with their SHA-256, into the library.
     /// They are copied beside the other versions first and read back from there, and only
-    /// then renamed into place, so nobody ever sees half a version.
+    /// then renamed into place, so nobody ever sees half a version. A version that is there
+    /// stays as it is, but gets its dependencies when it was kept without them.
     pub fn put(&self, app: &App, media: &Media, from: &Path) -> Result<Put> {
         let to = self.folder(app, &media.version, &media.variant);
         self.inside.check(&to).map_err(io(&to))?;
-        if to.join(MEDIA).is_file() {
-            return Ok(Put::AlreadyThere(to));
+        let mut sent = media.clone();
+        let there = self.there(app, &media.version, &media.variant)?;
+        let whole = there.is_none();
+        if let Some(old) = there {
+            match lacking(&old, media) {
+                Some(files) => sent.files = files,
+                None => return Ok(Put::AlreadyThere(to, Box::new(old))),
+            }
         }
         let incoming = self.root.join(DIR).join("incoming");
         self.inside
@@ -336,8 +402,8 @@ impl Library {
         self.sweep(&incoming);
         let staged = incoming.join(token());
         let result = self
-            .stage(media, from, &staged)
-            .and_then(|()| self.settle(&staged, &to));
+            .stage(&sent, from, &staged)
+            .and_then(|()| self.settle(app, media, whole, &staged, &to));
         if !matches!(result, Ok(Put::Added(_))) {
             let _ = self.inside.remove_dir_all(&staged);
         }
@@ -366,10 +432,27 @@ impl Library {
         self.write(&staged.join(MEDIA), media)
     }
 
-    fn settle(&self, staged: &Path, to: &Path) -> Result<Put> {
+    /// `whole` is whether `staged` holds every file of `media`.
+    fn settle(
+        &self,
+        app: &App,
+        media: &Media,
+        whole: bool,
+        staged: &Path,
+        to: &Path,
+    ) -> Result<Put> {
         let _turn = self.turn()?;
-        if to.join(MEDIA).is_file() {
-            return Ok(Put::AlreadyThere(to.to_path_buf()));
+        if let Some(old) = self.there(app, &media.version, &media.variant)? {
+            return match lacking(&old, media) {
+                Some(files) => self.complete(old, media, files, staged, to),
+                None => Ok(Put::AlreadyThere(to.to_path_buf(), Box::new(old))),
+            };
+        }
+        if !whole {
+            return Err(Error::Other(format!(
+                "{} was taken away in the meantime; try again",
+                to.display()
+            )));
         }
         if to.exists() {
             return Err(Error::Other(format!(
@@ -379,18 +462,39 @@ impl Library {
         }
         let parent = to.parent().unwrap_or(&self.root);
         self.inside.create_dir_all(parent).map_err(io(parent))?;
-        // A virus scanner may still be reading the new files.
-        let mut tries = 0;
-        loop {
-            match std::fs::rename(staged, to) {
-                Ok(()) => return Ok(Put::Added(to.to_path_buf())),
-                Err(e) if tries < 40 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
-                    tries += 1;
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                Err(e) => return Err(io(to)(e)),
+        rename(staged, to)?;
+        Ok(Put::Added(to.to_path_buf()))
+    }
+
+    /// Moves `files` from `staged` to the version in `to`, whose record is `old`. The record
+    /// is written last: until then the version is what it was.
+    fn complete(
+        &self,
+        mut old: Media,
+        media: &Media,
+        files: Vec<FileEntry>,
+        staged: &Path,
+        to: &Path,
+    ) -> Result<Put> {
+        for f in &files {
+            let at = to.join(&f.path);
+            let dir = at.parent().unwrap_or(to);
+            self.inside.create_dir_all(dir).map_err(io(dir))?;
+            self.inside.check(&at).map_err(io(&at))?;
+            if !at.exists() {
+                rename(&staged.join(&f.path), &at)?;
+            } else if self.differs(&at, &f.sha256).is_some() {
+                return Err(Error::Other(format!(
+                    "{} is there already but was not made by Application Library; move it away first",
+                    at.display()
+                )));
             }
         }
+        old.files.extend(files);
+        old.needs_internet.clone_from(&media.needs_internet);
+        old.notes.clone_from(&media.notes);
+        self.write(&to.join(MEDIA), &old)?;
+        Ok(Put::Completed(to.to_path_buf(), Box::new(old)))
     }
 
     /// Removes downloads that were stopped on their way in.
@@ -432,6 +536,44 @@ impl Library {
                 Some(Problem { path, what })
             })
             .collect()
+    }
+}
+
+/// The files of `new` that the same version in the library was kept without; nothing when it
+/// has dependencies already or its own files are not the same.
+fn lacking(old: &Media, new: &Media) -> Option<Vec<FileEntry>> {
+    let same = |f: &FileEntry| {
+        f.role == Role::Manifest
+            || new
+                .files
+                .iter()
+                .any(|n| n.path == f.path && n.sha256.eq_ignore_ascii_case(&f.sha256))
+    };
+    if old
+        .files
+        .iter()
+        .any(|f| f.path.starts_with("Dependencies/"))
+        || !old.files.iter().all(same)
+    {
+        return None;
+    }
+    let mut more = new.files.clone();
+    more.retain(|n| old.files.iter().all(|f| f.path != n.path));
+    (!more.is_empty()).then_some(more)
+}
+
+/// Moves a file or folder within the library.
+fn rename(from: &Path, to: &Path) -> Result<()> {
+    // A virus scanner may still be reading the new files.
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if tries < 40 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            other => return other.map_err(io(to)),
+        }
     }
 }
 
@@ -484,7 +626,7 @@ fn token() -> String {
 mod tests {
     use super::*;
     use crate::sha256_file;
-    use applib_types::{Arch, FileEntry, Kind, Role};
+    use applib_types::{Arch, Kind};
 
     fn app(id: &str, name: &str) -> App {
         App {
@@ -700,6 +842,55 @@ mod tests {
             std::fs::read_to_string(at.join("mine.txt")).unwrap(),
             "mine"
         );
+    }
+
+    #[test]
+    fn a_version_kept_without_its_dependencies_gets_them() {
+        let (tmp, lib) = library();
+        let app = lib.track(app("7zip.7zip", "7-Zip")).unwrap();
+        let dir = tmp.path().join("d");
+        let whole = download(&dir, "26.05", "x");
+        let mut alone = whole.clone();
+        alone.files.truncate(1);
+        alone.needs_internet = vec!["needs b".into()];
+        let Put::Added(at) = lib.put(&app, &alone, &dir).unwrap() else {
+            panic!()
+        };
+        std::fs::write(at.join("mine.txt"), "mine").unwrap();
+        let Put::Completed(_, m) = lib.put(&app, &whole, &dir).unwrap() else {
+            panic!()
+        };
+        assert_eq!((m.files.len(), m.needs_internet.len()), (2, 0));
+        let (kept, _) = lib.media(&app).unwrap();
+        assert_eq!(kept[0].1, *m);
+        assert!(lib.verify(&at, &m).is_empty());
+        assert!(at.join("mine.txt").is_file());
+        assert_eq!(incoming(&lib), 0);
+        // Without them again: they stay, and the record that is there is the answer.
+        let Put::AlreadyThere(_, m) = lib.put(&app, &alone, &dir).unwrap() else {
+            panic!()
+        };
+        assert_eq!(m.files.len(), 2);
+    }
+
+    #[test]
+    fn what_a_removed_application_left_is_not_taken_for_a_new_one() {
+        let (tmp, lib) = library();
+        let old = lib.track(app("7zip.7zip", "7-Zip")).unwrap();
+        let dir = tmp.path().join("d");
+        let m = download(&dir, "26.05", "x");
+        lib.put(&old, &m, &dir).unwrap();
+        lib.untrack(SourceKind::Winget, "7zip.7zip").unwrap();
+        let new = lib.track(app("Other.7zip", "7-Zip")).unwrap();
+        assert_eq!(new.name, "7-Zip (Other.7zip)");
+        // One that shares the folder since before is told, not said to be there.
+        let mut shares = new;
+        shares.name = "7-Zip".into();
+        let e = lib.put(&shares, &m, &dir).unwrap_err().to_string();
+        assert!(e.contains("holds 7zip.7zip"), "{e}");
+        // The removed one finds its own again.
+        assert_eq!(lib.track(app("7zip.7zip", "7-Zip")).unwrap().name, "7-Zip");
+        assert_eq!(lib.media(&old).unwrap().0.len(), 1);
     }
 
     #[test]
